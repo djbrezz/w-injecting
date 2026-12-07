@@ -1,0 +1,50 @@
+using BepInEx;
+using UnityEngine;
+
+namespace WInjecting.Core;
+
+internal static class PullPresetStore
+{
+    private static string Folder => Path.Combine(Paths.ConfigPath, "w injecting", "pull presets");
+
+    public static List<string> List()
+    {
+        Directory.CreateDirectory(Folder);
+        List<string> names = new();
+        foreach (string file in Directory.GetFiles(Folder, "*.json"))
+            names.Add(Path.GetFileNameWithoutExtension(file));
+        return names;
+    }
+
+    public static void Save(string name, PullConfig config)
+    {
+        string safe = SafeName(name);
+        if (safe.Length == 0) return;
+
+        Directory.CreateDirectory(Folder);
+        File.WriteAllText(Path.Combine(Folder, safe + ".json"), JsonUtility.ToJson(config, true));
+    }
+
+    public static void Load(string name, PullConfig config)
+    {
+        string path = Path.Combine(Folder, SafeName(name) + ".json");
+        if (!File.Exists(path)) return;
+
+        bool enabled = config.Enabled;
+        JsonUtility.FromJsonOverwrite(File.ReadAllText(path), config);
+        config.Enabled = enabled;
+    }
+
+    public static void Delete(string name)
+    {
+        string path = Path.Combine(Folder, SafeName(name) + ".json");
+        if (File.Exists(path)) File.Delete(path);
+    }
+
+    private static string SafeName(string name)
+    {
+        foreach (char c in Path.GetInvalidFileNameChars())
+            name = name.Replace(c.ToString(), "");
+        return name.Trim();
+    }
+}
