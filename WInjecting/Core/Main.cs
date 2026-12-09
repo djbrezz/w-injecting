@@ -10,7 +10,7 @@ using WInjecting.Stuff;
 namespace WInjecting.Core;
 
 [DefaultExecutionOrder(1000)]
-public class Main : MonoBehaviour
+public partial class Main : MonoBehaviour
 {
     private static readonly string[] Tabs = { "Movement", "Pull", "Hands", "Visuals", "Room", "Settings", "Console" };
 
@@ -123,7 +123,9 @@ public class Main : MonoBehaviour
         trackColor = Color.HSVToRGB(hue, t.sat, 0.25f);
         accentColor = accent;
         hands.Tint = accentColor;
+        movement.PointerColor = accentColor;
         visuals.Tint = accentColor;
+        SyncHandTheme();
         stylesReady = false;
     }
 
@@ -161,6 +163,8 @@ public class Main : MonoBehaviour
         });
         loader.Add("interface", 1f, () => stylesReady ? 1f : 0f);
         loader.Add("player", 2f, WaitForGame);
+
+        StartHandMenu();
 
         Debug.Log("[w injecting] Main started");
     }
@@ -257,14 +261,18 @@ public class Main : MonoBehaviour
     {
         hands.Tick();
         visuals.Tick();
+        movement.PointerFrame();
+        handMenu?.Tick();
     }
 
     private void OnDestroy()
     {
         Cfg.Save();
         movement.DisableAll();
+        movement.Gun.Dispose();
         visuals.DisableAll();
         hands.DisableAll();
+        handMenu?.Dispose();
         presence.Dispose();
     }
 
@@ -552,7 +560,7 @@ public class Main : MonoBehaviour
         GUILayout.Label(
             movement.LegitHold ? "paused by F8"
             : movement.HandsOnHead && (movement.NoCheckArms || movement.NoCheckPull) ? "hands on head, paused"
-            : "hands on head pauses it, standing still keeps pull off, F8 pauses by hand",
+            : "paused on head, F8 pauses all",
             labelStyle);
         GUILayout.EndVertical();
 
@@ -602,6 +610,65 @@ public class Main : MonoBehaviour
             GUILayout.Label("Button", labelStyle);
             movement.FlyButton = Segmented(movement.FlyButton, Movement.ButtonNames);
             movement.FlyDirection = SegRow("Direction", movement.FlyDirection, Movement.DirectionNames);
+        });
+        GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
+        movement.SpiderEnabled = Toggle(movement.SpiderEnabled, "Spider");
+        Expand(movement.SpiderEnabled, () =>
+        {
+            movement.SpiderRange = Slider("Range", movement.SpiderRange, 5f, 100f, "F0");
+            movement.SpiderPull = Slider("Pull", movement.SpiderPull, 5f, 40f, "F0");
+            movement.SpiderMax = Slider("Max speed", movement.SpiderMax, 6f, 30f, "F0");
+            GUILayout.Label("Button", labelStyle);
+            movement.SpiderButton = Segmented(movement.SpiderButton, Movement.ButtonNames);
+            movement.SpiderAim = SegRow("Aim", movement.SpiderAim, Movement.DirectionNames);
+        });
+        GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
+        movement.ZipEnabled = Toggle(movement.ZipEnabled, "Zip");
+        Expand(movement.ZipEnabled, () =>
+        {
+            movement.ZipRange = Slider("Range", movement.ZipRange, 5f, 100f, "F0");
+            movement.ZipSpeed = Slider("Speed", movement.ZipSpeed, 8f, 45f, "F0");
+            GUILayout.Label("Button", labelStyle);
+            movement.ZipButton = Segmented(movement.ZipButton, Movement.ButtonNames);
+            movement.ZipAim = SegRow("Aim", movement.ZipAim, Movement.DirectionNames);
+        });
+        GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
+        movement.StrafeEnabled = Toggle(movement.StrafeEnabled, "Strafe");
+        Expand(movement.StrafeEnabled, () =>
+        {
+            movement.StrafeTurn = Slider("Turn", movement.StrafeTurn, 0.5f, 8f, "F1");
+            GUILayout.Label("Button", labelStyle);
+            movement.StrafeButton = Segmented(movement.StrafeButton, Movement.ButtonNames);
+            movement.StrafeAim = SegRow("Aim", movement.StrafeAim, Movement.DirectionNames);
+        });
+        GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
+        movement.SlingEnabled = Toggle(movement.SlingEnabled, "Slingshot");
+        Expand(movement.SlingEnabled, () =>
+        {
+            movement.SlingPower = Slider("Power", movement.SlingPower, 4f, 40f, "F0");
+            movement.SlingMax = Slider("Max speed", movement.SlingMax, 8f, 40f, "F0");
+            GUILayout.Label("Button", labelStyle);
+            movement.SlingButton = Segmented(movement.SlingButton, Movement.ButtonNames);
+            movement.SlingHand = SegRow("Hand", movement.SlingHand, Movement.HandNames);
+        });
+        GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
+        movement.TeleEnabled = Toggle(movement.TeleEnabled, "Point teleport");
+        Expand(movement.TeleEnabled, () =>
+        {
+            movement.TeleRange = Slider("Range", movement.TeleRange, 5f, 100f, "F0");
+            GUILayout.Label("Hold, release to go", labelStyle);
+            movement.TeleButton = Segmented(movement.TeleButton, Movement.ButtonNames);
+            movement.TeleDirection = SegRow("Aim", movement.TeleDirection, Movement.DirectionNames);
         });
         GUILayout.EndVertical();
 
@@ -781,6 +848,20 @@ public class Main : MonoBehaviour
             DrawColor("mark", visuals.MarkColor, true);
         });
         GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
+        visuals.BoxesEnabled = Toggle(visuals.BoxesEnabled, "Boxes");
+        Expand(visuals.BoxesEnabled, () =>
+        {
+            visuals.BoxWidth = Slider("Width", visuals.BoxWidth, 0.2f, 1.2f);
+            visuals.BoxHeight = Slider("Height", visuals.BoxHeight, 0.3f, 2f);
+            visuals.BoxLift = Slider("Lift", visuals.BoxLift, -1f, 1f);
+            visuals.BoxLine = Slider("Line width", visuals.BoxLine, 0.003f, 0.05f, "F3");
+            visuals.BoxOpacity = Slider("Opacity", visuals.BoxOpacity, 0.1f, 1f);
+            visuals.BoxThroughWalls = Toggle(visuals.BoxThroughWalls, "Through walls", false);
+            DrawColor("box", visuals.BoxColor, true);
+        });
+        GUILayout.EndVertical();
     }
 
     private const string ModCommand = "mod";
@@ -791,6 +872,8 @@ public class Main : MonoBehaviour
         ("airbrake", "Air brake"), ("dash", "Dash"), ("fly", "Fly"), ("preds", "Preds"),
         ("noslip", "No slip"), ("pull", "Pull mod"), ("jumpboost", "Jump boost"),
         ("platforms", "Platforms"), ("markers", "Markers"), ("tracers", "Tracers"),
+        ("spider", "Spider"), ("zip", "Zip"), ("strafe", "Strafe"), ("slingshot", "Slingshot"),
+        ("teleport", "Point teleport"), ("boxes", "Boxes"),
     };
 
     private void DrawConsole()
@@ -805,7 +888,7 @@ public class Main : MonoBehaviour
 
         GUILayout.BeginVertical(cardStyle);
         GUILayout.Label("Console admin", headerStyle);
-        GUILayout.Label(consoleAdmin.LastResult.Length > 0 ? consoleAdmin.LastResult : "commands run as you, the server checks your role", labelStyle);
+        GUILayout.Label(consoleAdmin.LastResult.Length > 0 ? consoleAdmin.LastResult : "runs as you, server checks your role", labelStyle);
         GUILayout.EndVertical();
 
         GUILayout.BeginVertical(cardStyle);
@@ -870,10 +953,10 @@ public class Main : MonoBehaviour
         {
             if (target == null)
             {
-                GUILayout.Label("pick a player first, these never go to the whole room from here", labelStyle);
+                GUILayout.Label("pick a player", labelStyle);
                 return;
             }
-            GUILayout.Label("needs the D permission and the opt-in on the website", labelStyle);
+            GUILayout.Label("needs D role + opt-in", labelStyle);
 
             bool armed = Time.unscaledTime < crashArmedUntil;
             if (Btn(armed ? "Press again to crash" : "Crash client"))
@@ -1045,6 +1128,26 @@ public class Main : MonoBehaviour
         GUILayout.EndVertical();
 
         GUILayout.BeginVertical(cardStyle);
+        Cfg.HandMenuEnabled.Value = Toggle(Cfg.HandMenuEnabled.Value, "Hand menu", false);
+        Expand(Cfg.HandMenuEnabled.Value, () =>
+        {
+            GUILayout.Label("Open with", labelStyle);
+            Cfg.HandMenuButton.Value = Segmented(Cfg.HandMenuButton.Value, HandMenu.ButtonNames);
+            Cfg.HandMenuSide.Value = SegRow("Menu hand", Cfg.HandMenuSide.Value, HandMenu.SideNames);
+            Cfg.HandMenuHold.Value = Toggle(Cfg.HandMenuHold.Value, "Hold to show", false);
+            Cfg.HandMenuScale.Value = Slider("Scale", Cfg.HandMenuScale.Value, 0.4f, 1.6f);
+            Cfg.HandMenuUp.Value = Slider("Up", Cfg.HandMenuUp.Value, -0.3f, 0.3f);
+            Cfg.HandMenuFwd.Value = Slider("Out", Cfg.HandMenuFwd.Value, -0.2f, 0.3f);
+            Cfg.HandMenuSideOff.Value = Slider("Side", Cfg.HandMenuSideOff.Value, -0.3f, 0.3f);
+            Cfg.HandMenuTilt.Value = Slider("Tilt", Cfg.HandMenuTilt.Value, -90f, 90f, "F0");
+            Cfg.DotX.Value = Slider("Dot X", Cfg.DotX.Value, -0.2f, 0.2f);
+            Cfg.DotY.Value = Slider("Dot Y", Cfg.DotY.Value, -0.3f, 0.2f);
+            Cfg.DotZ.Value = Slider("Dot Z", Cfg.DotZ.Value, -0.2f, 0.2f);
+            Cfg.DotSize.Value = Slider("Dot size", Cfg.DotSize.Value, 0.006f, 0.03f, "F3");
+        });
+        GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
         Cfg.RpcEnabled.Value = Toggle(Cfg.RpcEnabled.Value, "Discord presence");
         Expand(Cfg.RpcEnabled.Value, () =>
         {
@@ -1096,6 +1199,12 @@ public class Main : MonoBehaviour
         "platforms" => hands.PlatformsEnabled,
         "markers" => visuals.MarkersEnabled,
         "tracers" => visuals.TracersEnabled,
+        "spider" => movement.SpiderEnabled,
+        "zip" => movement.ZipEnabled,
+        "strafe" => movement.StrafeEnabled,
+        "slingshot" or "sling" => movement.SlingEnabled,
+        "teleport" or "tele" => movement.TeleEnabled,
+        "boxes" => visuals.BoxesEnabled,
         _ => null
     };
 
@@ -1117,6 +1226,12 @@ public class Main : MonoBehaviour
             case "platforms": hands.PlatformsEnabled = v; break;
             case "markers": visuals.MarkersEnabled = v; break;
             case "tracers": visuals.TracersEnabled = v; break;
+            case "spider": movement.SpiderEnabled = v; break;
+            case "zip": movement.ZipEnabled = v; break;
+            case "strafe": movement.StrafeEnabled = v; break;
+            case "slingshot": case "sling": movement.SlingEnabled = v; break;
+            case "teleport": case "tele": movement.TeleEnabled = v; break;
+            case "boxes": visuals.BoxesEnabled = v; break;
         }
     }
 
@@ -1163,6 +1278,12 @@ public class Main : MonoBehaviour
         if (hands.PlatformsEnabled) names.Add("Platforms");
         if (visuals.MarkersEnabled) names.Add("Markers");
         if (visuals.TracersEnabled) names.Add("Tracers");
+        if (movement.SpiderEnabled) names.Add("Spider");
+        if (movement.ZipEnabled) names.Add("Zip");
+        if (movement.StrafeEnabled) names.Add("Strafe");
+        if (movement.SlingEnabled) names.Add("Slingshot");
+        if (movement.TeleEnabled) names.Add("Teleport");
+        if (visuals.BoxesEnabled) names.Add("Boxes");
         return names;
     }
 

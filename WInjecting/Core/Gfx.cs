@@ -20,6 +20,26 @@ internal static class Gfx
         return m;
     }
 
+    private static readonly string[] SolidShaderNames = { "GorillaTag/UberShader", "Universal Render Pipeline/Unlit", "Unlit/Color" };
+
+    public static Material? SolidMaterial(Color c)
+    {
+        foreach (string name in SolidShaderNames)
+        {
+            Shader? sh = Shader.Find(name);
+            if (sh == null) continue;
+            Material m = new Material(sh);
+            if (!m.HasProperty("_Color") && !m.HasProperty("_BaseColor"))
+            {
+                UnityEngine.Object.Destroy(m);
+                continue;
+            }
+            m.color = c;
+            return m;
+        }
+        return null;
+    }
+
     public static Material? DepthMaterial(Color c)
     {
         if (depthShader == null) depthShader = Shader.Find("Sprites/Default");

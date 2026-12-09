@@ -15,6 +15,15 @@ internal class Visuals
     public bool MarkThroughWalls = true;
     public readonly ColorSpec MarkColor = new ColorSpec { Mode = 1, Hue = 0f, Sat = 0.75f };
 
+    public bool BoxesEnabled;
+    public float BoxWidth = 0.45f;
+    public float BoxHeight = 0.9f;
+    public float BoxLift = 0f;
+    public float BoxLine = 0.01f;
+    public float BoxOpacity = 0.9f;
+    public bool BoxThroughWalls = true;
+    public readonly ColorSpec BoxColor = new ColorSpec { Mode = 0 };
+
     public bool TracersEnabled;
     public int TracerOrigin;
     public float TracerWidth = 0.01f;
@@ -40,6 +49,9 @@ internal class Visuals
         public LineRenderer? Line;
         public Material? LineMat;
         public bool LineXray;
+        public LineRenderer? Box;
+        public Material? BoxMat;
+        public bool BoxXray;
     }
 
     private readonly Dictionary<VRRig, Track> tracks = new();
@@ -49,7 +61,7 @@ internal class Visuals
 
     public void Tick()
     {
-        if (!MarkersEnabled && !TracersEnabled)
+        if (!MarkersEnabled && !TracersEnabled && !BoxesEnabled)
         {
             if (tracks.Count > 0) Clear();
             return;
@@ -146,6 +158,30 @@ internal class Visuals
             {
                 t.Line.gameObject.SetActive(false);
             }
+
+            if (BoxesEnabled && active)
+            {
+                if (t.Box == null) t.Box = MakeBox();
+                if (t.BoxMat == null || t.BoxXray != BoxThroughWalls)
+                {
+                    SwapMaterial(ref t.BoxMat, BoxThroughWalls);
+                    t.BoxXray = BoxThroughWalls;
+                    t.Box.sharedMaterial = t.BoxMat;
+                }
+
+                Color c = BoxColor.Get(Tint, far01);
+                c.a = BoxOpacity;
+                t.Box.gameObject.SetActive(true);
+                t.Box.startWidth = BoxLine;
+                t.Box.endWidth = BoxLine;
+                t.Box.startColor = c;
+                t.Box.endColor = c;
+                FillBox(t.Box, pos + Vector3.up * BoxLift, rig.transform.eulerAngles.y);
+            }
+            else if (t.Box != null)
+            {
+                t.Box.gameObject.SetActive(false);
+            }
         }
 
         dead.Clear();
@@ -162,6 +198,7 @@ internal class Visuals
 
     public void DisableAll()
     {
+        BoxesEnabled = false;
         MarkersEnabled = false;
         TracersEnabled = false;
         Clear();
@@ -202,6 +239,8 @@ internal class Visuals
         if (t.Line != null) UnityEngine.Object.Destroy(t.Line.gameObject);
         if (t.MarkMat != null) UnityEngine.Object.Destroy(t.MarkMat);
         if (t.LineMat != null) UnityEngine.Object.Destroy(t.LineMat);
+        if (t.Box != null) UnityEngine.Object.Destroy(t.Box.gameObject);
+        if (t.BoxMat != null) UnityEngine.Object.Destroy(t.BoxMat);
     }
 
     private static void SwapMaterial(ref Material? slot, bool throughWalls)
@@ -232,5 +271,36 @@ internal class Visuals
         lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         lr.receiveShadows = false;
         return lr;
+    }
+
+    private LineRenderer MakeBox()
+    {
+        GameObject go = new GameObject("WInjecting_box");
+        LineRenderer lr = go.AddComponent<LineRenderer>();
+        lr.positionCount = 16;
+        lr.useWorldSpace = true;
+        lr.numCornerVertices = 2;
+        lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        lr.receiveShadows = false;
+        return lr;
+    }
+
+    private void FillBox(LineRenderer lr, Vector3 center, float yaw)
+    {
+        Quaternion q = Quaternion.Euler(0f, yaw, 0f);
+        float hw = BoxWidth * 0.5f;
+        float hh = BoxHeight * 0.5f;
+        Vector3[] b = new Vector3[4];
+        Vector3[] t = new Vector3[4];
+        float[] sx = { -1f, 1f, 1f, -1f };
+        float[] sz = { -1f, -1f, 1f, 1f };
+        for (int i = 0; i < 4; i++)
+        {
+            Vector3 flat = q * new Vector3(sx[i] * hw, 0f, sz[i] * hw);
+            b[i] = center + flat + Vector3.down * hh;
+            t[i] = center + flat + Vector3.up * hh;
+        }
+        Vector3[] path = { b[0], b[1], b[2], b[3], b[0], t[0], t[1], t[2], t[3], t[0], t[1], b[1], b[2], t[2], t[3], b[3] };
+        lr.SetPositions(path);
     }
 }

@@ -61,6 +61,40 @@ internal class Movement
     public int FlyDirection;
     public bool FlyStopOnRelease;
 
+    public bool SpiderEnabled;
+    public float SpiderRange = 45f;
+    public float SpiderPull = 20f;
+    public float SpiderMax = 14f;
+    public int SpiderButton = 4;
+    public int SpiderAim = 1;
+
+    public bool ZipEnabled;
+    public float ZipRange = 40f;
+    public float ZipSpeed = 22f;
+    public int ZipButton = 3;
+    public int ZipAim = 1;
+
+    public bool StrafeEnabled;
+    public float StrafeTurn = 3f;
+    public int StrafeButton = 2;
+    public int StrafeAim;
+
+    public bool SlingEnabled;
+    public float SlingPower = 14f;
+    public float SlingMax = 24f;
+    public int SlingButton = 7;
+    public int SlingHand;
+
+    public static readonly string[] HandNames = { "R hand", "L hand" };
+
+    public readonly GunLib Gun = new();
+    public Color PointerColor = new Color(0f, 0.6f, 1f, 1f);
+
+    public bool TeleEnabled;
+    public float TeleRange = 40f;
+    public int TeleButton = 5;
+    public int TeleDirection = 1;
+
     public bool NoCheckArms = true;
     public bool NoCheckPull = true;
     public float PullQuietSpeed = 3f;
@@ -75,6 +109,14 @@ internal class Movement
 
     public bool HasCheckpoint => checkpointSet;
 
+    private bool prevTele;
+    private bool prevSpider, spiderOn;
+    private Vector3 spiderPoint;
+    private bool prevZip, zipping;
+    private Vector3 zipTarget;
+    private float zipEnd;
+    private bool prevSling, slinging;
+    private Vector3 slingLocal;
     private bool prevDashButton;
     private bool prevFly;
     private float nextDash;
@@ -128,6 +170,11 @@ internal class Movement
         ApplyAirBrake();
         ApplyDash();
         ApplyFly();
+        ApplyTele(player);
+        ApplySpider(player);
+        ApplyZip(player);
+        ApplyStrafe(player);
+        ApplySling(player);
     }
 
     public void DisableAll()
@@ -141,6 +188,15 @@ internal class Movement
         AirBrakeEnabled = false;
         DashEnabled = false;
         FlyEnabled = false;
+        TeleEnabled = false;
+        SpiderEnabled = false;
+        ZipEnabled = false;
+        StrafeEnabled = false;
+        SlingEnabled = false;
+        spiderOn = false;
+        zipping = false;
+        slinging = false;
+        Gun.Hide();
         Pull.S.Enabled = false;
         Pull.S.JumpBoost = false;
         Tick();
@@ -299,9 +355,9 @@ internal class Movement
         }
         if (!held) return;
 
-        Vector3 v = rb.velocity;
+        Vector3 v = rb.linearVelocity;
         float k = 1f - AirBrakeStrength;
-        rb.velocity = new Vector3(v.x * k, AirBrakeVertical ? v.y * k : v.y, v.z * k);
+        rb.linearVelocity = new Vector3(v.x * k, AirBrakeVertical ? v.y * k : v.y, v.z * k);
     }
 
     private void ApplyDash()
@@ -320,11 +376,11 @@ internal class Movement
             dir.Normalize();
         }
 
-        Vector3 v = rb.velocity;
+        Vector3 v = rb.linearVelocity;
         Vector3 next = v + dir * DashPower;
         float cap = Mathf.Max(DashMax, v.magnitude);
         if (next.magnitude > cap) next = next.normalized * cap;
-        rb.velocity = next;
+        rb.linearVelocity = next;
         nextDash = Time.time + DashCooldown;
     }
 
@@ -334,11 +390,176 @@ internal class Movement
         if (rb != null)
         {
             if (held && GetDirection(FlyDirection, out Vector3 dir))
-                rb.velocity = Vector3.Lerp(dir * FlySpeed, rb.velocity, FlySmooth);
+                rb.linearVelocity = Vector3.Lerp(dir * FlySpeed, rb.linearVelocity, FlySmooth);
             else if (prevFly && !held && FlyEnabled && FlyStopOnRelease)
-                rb.velocity = Vector3.zero;
+                rb.linearVelocity = Vector3.zero;
         }
         prevFly = held;
+    }
+
+    private void ApplyTele(GTPlayer p)
+    {
+        bool held = TeleEnabled && Pressed(TeleButton);
+        bool release = prevTele && !held;
+        prevTele = held;
+        if (!release || PauseBoosts) return;
+
+        GunLib.Hit h = GunLib.Cast(TeleDirection, p, TeleRange);
+        if (!h.Valid) return;
+        p.TeleportTo(h.Point + h.Normal * 0.35f, p.transform.rotation, false, false);
+    }
+
+    private void ApplySpider(GTPlayer p)
+    {
+        bool held = SpiderEnabled && !PauseBoosts && Pressed(SpiderButton);
+        if (held && !prevSpider)
+        {
+            GunLib.Hit h = GunLib.Cast(SpiderAim, p, SpiderRange);
+            spiderOn = h.Valid;
+            spiderPoint = h.Point;
+        }
+        if (!held) spiderOn = false;
+        prevSpider = held;
+        if (!spiderOn || rb == null) return;
+
+        Vector3 to = spiderPoint - p.headCollider.transform.position;
+        float dist = to.magnitude;
+        if (dist < 1.5f)
+        {
+            spiderOn = false;
+            return;
+        }
+
+        Vector3 v = rb.linearVelocity;
+        float cap = Mathf.Max(SpiderMax, v.magnitude);
+        v += to / dist * (SpiderPull * Time.fixedDeltaTime);
+        if (v.magnitude > cap) v = v.normalized * cap;
+        rb.linearVelocity = v;
+    }
+
+    private void ApplyZip(GTPlayer p)
+    {
+        bool held = ZipEnabled && !PauseBoosts && Pressed(ZipButton);
+        bool release = prevZip && !held;
+        prevZip = held;
+
+        if (!ZipEnabled || PauseBoosts)
+        {
+            zipping = false;
+            return;
+        }
+
+        if (release)
+        {
+            GunLib.Hit h = GunLib.Cast(ZipAim, p, ZipRange);
+            if (h.Valid)
+            {
+                zipTarget = h.Point + h.Normal * 0.5f;
+                zipping = true;
+                zipEnd = Time.time + Mathf.Min(h.Distance / Mathf.Max(ZipSpeed, 1f) + 0.3f, 3f);
+            }
+        }
+        if (!zipping || rb == null) return;
+
+        Vector3 to = zipTarget - p.headCollider.transform.position;
+        if (to.magnitude < 0.8f || Time.time > zipEnd)
+        {
+            zipping = false;
+            rb.linearVelocity *= 0.5f;
+            return;
+        }
+        rb.linearVelocity = to.normalized * ZipSpeed;
+    }
+
+    private void ApplyStrafe(GTPlayer p)
+    {
+        if (!StrafeEnabled || rb == null || PauseBoosts || !Pressed(StrafeButton)) return;
+        if (p.IsGroundedHand || p.IsGroundedButt) return;
+        if (!GetDirection(StrafeAim, out Vector3 dir)) return;
+
+        Vector3 v = rb.linearVelocity;
+        Vector3 flat = new Vector3(v.x, 0f, v.z);
+        float speed = flat.magnitude;
+        dir.y = 0f;
+        if (speed < 1.5f || dir.sqrMagnitude < 0.0001f) return;
+
+        Vector3 turned = Vector3.RotateTowards(flat / speed, dir.normalized, StrafeTurn * Time.fixedDeltaTime, 0f) * speed;
+        rb.linearVelocity = new Vector3(turned.x, v.y, turned.z);
+    }
+
+    private void ApplySling(GTPlayer p)
+    {
+        bool held = SlingEnabled && !PauseBoosts && Pressed(SlingButton);
+        Transform? hand = p.GetControllerTransform(SlingHand == 1);
+        if (hand == null)
+        {
+            slinging = false;
+            prevSling = held;
+            return;
+        }
+
+        if (held && !prevSling)
+        {
+            slingLocal = p.transform.InverseTransformPoint(hand.position);
+            slinging = true;
+        }
+        if (!held && prevSling && slinging && rb != null)
+        {
+            Vector3 pull = p.transform.TransformPoint(slingLocal) - hand.position;
+            if (pull.magnitude > 0.15f)
+            {
+                Vector3 add = pull * SlingPower;
+                if (add.magnitude > SlingMax) add = add.normalized * SlingMax;
+                rb.linearVelocity += add;
+            }
+        }
+        if (!held) slinging = false;
+        prevSling = held;
+    }
+
+    public void PointerFrame()
+    {
+        GTPlayer? p = GTPlayer.Instance;
+        if (p == null || PauseBoosts)
+        {
+            Gun.Hide();
+            return;
+        }
+
+        if (slinging)
+        {
+            Transform? hand = p.GetControllerTransform(SlingHand == 1);
+            if (hand != null)
+            {
+                Gun.Show(p.transform.TransformPoint(slingLocal), hand.position, true, PointerColor);
+                return;
+            }
+        }
+
+        if (spiderOn)
+        {
+            if (GunLib.TryGetRay(SpiderAim, p, out Vector3 o, out _))
+            {
+                Gun.Show(o, spiderPoint, true, PointerColor);
+                return;
+            }
+        }
+
+        int mode;
+        float range;
+        if (TeleEnabled && Pressed(TeleButton)) { mode = TeleDirection; range = TeleRange; }
+        else if (ZipEnabled && Pressed(ZipButton)) { mode = ZipAim; range = ZipRange; }
+        else if (SpiderEnabled && Pressed(SpiderButton)) { mode = SpiderAim; range = SpiderRange; }
+        else
+        {
+            Gun.Hide();
+            return;
+        }
+
+        GunLib.Hit h = GunLib.Cast(mode, p, range);
+        if (!h.HasRay) Gun.Hide();
+        else if (h.Valid) Gun.Show(h.Origin, h.Point, true, PointerColor);
+        else Gun.Show(h.Origin, h.Origin + h.Direction * 3f, false, PointerColor);
     }
 
     private void ApplyPreds(GTPlayer p)

@@ -118,7 +118,7 @@ internal class PullEngine
 
     private void Push(GTPlayer player, Rigidbody body)
     {
-        Vector3 vel = body.velocity;
+        Vector3 vel = body.linearVelocity;
         if (S.CapSpeed) vel = Vector3.ClampMagnitude(vel, S.SpeedCap);
         float speed = vel.magnitude;
         LastSpeed = speed;
