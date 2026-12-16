@@ -7,7 +7,6 @@ namespace WInjecting.Core;
 
 internal class Hands
 {
-
     public bool PlatformsEnabled;
     public bool PlatformsVisible = true;
     public float PlatformSize = 1f;

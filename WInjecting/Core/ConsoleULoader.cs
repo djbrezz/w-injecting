@@ -20,7 +20,6 @@ namespace ConsoleU
 {
     public static class Loader
     {
-
         internal const string BaseUrl = "https://gtconsole.space";
         internal const int LoaderVersion = 2;
         internal const string Target = "pc";

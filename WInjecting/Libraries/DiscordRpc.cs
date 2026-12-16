@@ -95,7 +95,6 @@ internal sealed class DiscordRpc : IDisposable
             }
             catch (Exception)
             {
-
             }
             finally
             {

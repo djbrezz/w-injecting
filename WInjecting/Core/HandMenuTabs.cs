@@ -25,7 +25,9 @@ public partial class Main
             () => titlePhase == 0 || titlePhase == 2,
             () => loader.Done,
             () => PhotonNetwork.Disconnect(),
-            PanicOff);
+            PanicOff,
+            () => updater.Available,
+            HandUpdateScreen);
     }
 
     private string handTitleCache = "";
@@ -51,6 +53,7 @@ public partial class Main
         handTheme.Hover = hoverColor;
         handTheme.Track = trackColor;
         handTheme.Accent = accentColor;
+        handTheme.Alt = altColor;
     }
 
     private List<HmTab> BuildHandTabs() => new List<HmTab>
@@ -119,12 +122,29 @@ public partial class Main
                 HmItem.Pick("Button", Movement.ButtonNames, () => m.SpiderButton, v => m.SpiderButton = v),
                 HmItem.Pick("Aim", Movement.DirectionNames, () => m.SpiderAim, v => m.SpiderAim = v),
             }),
-            HmItem.Toggle("Zip", () => m.ZipEnabled, v => m.ZipEnabled = v, () => new List<HmItem>
+            HmItem.Toggle("Swing", () => m.SwingEnabled, v => m.SwingEnabled = v, () => new List<HmItem>
             {
-                HmItem.Num("Range", () => m.ZipRange, v => m.ZipRange = v, 5f, 100f, "F0"),
-                HmItem.Num("Speed", () => m.ZipSpeed, v => m.ZipSpeed = v, 8f, 45f, "F0"),
-                HmItem.Pick("Button", Movement.ButtonNames, () => m.ZipButton, v => m.ZipButton = v),
-                HmItem.Pick("Aim", Movement.DirectionNames, () => m.ZipAim, v => m.ZipAim = v),
+                HmItem.Num("Range", () => m.SwingRange, v => m.SwingRange = v, 5f, 100f, "F0"),
+                HmItem.Num("Reel in", () => m.SwingReel, v => m.SwingReel = v, 0f, 8f, "F1"),
+                HmItem.Num("Rope tightness", () => m.SwingStiff, v => m.SwingStiff = v, 15f, 120f, "F0"),
+                HmItem.Num("Max speed", () => m.SwingMax, v => m.SwingMax = v, 8f, 45f, "F0"),
+                HmItem.Pick("Button", Movement.ButtonNames, () => m.SwingButton, v => m.SwingButton = v),
+                HmItem.Pick("Aim", Movement.DirectionNames, () => m.SwingAim, v => m.SwingAim = v),
+            }),
+            HmItem.Toggle("Rescue", () => m.RescueEnabled, v => m.RescueEnabled = v, () => new List<HmItem>
+            {
+                HmItem.Num("Fall distance", () => m.RescueDrop, v => m.RescueDrop = v, 6f, 40f, "F0"),
+            }),
+            HmItem.Toggle("Rewind", () => timeline.RewindEnabled, v => timeline.RewindEnabled = v, () => new List<HmItem>
+            {
+                HmItem.Pick("Hold", Movement.ButtonNames, () => timeline.RewindButton, v => timeline.RewindButton = v),
+                HmItem.Num("Speed", () => timeline.RewindSpeed, v => timeline.RewindSpeed = v, 0.5f, 4f, "F1"),
+                HmItem.Num("History (s)", () => timeline.RewindSeconds, v => timeline.RewindSeconds = v, 5f, 60f, "F0", 5f),
+            }),
+            HmItem.Toggle("Ghost run", () => timeline.GhostEnabled, v => timeline.GhostEnabled = v, () => new List<HmItem>
+            {
+                HmItem.Num("Opacity", () => timeline.GhostOpacity, v => timeline.GhostOpacity = v, 0.1f, 1f),
+                HmItem.Do("Start new run", timeline.NewAttempt),
             }),
             HmItem.Toggle("Strafe", () => m.StrafeEnabled, v => m.StrafeEnabled = v, () => new List<HmItem>
             {
@@ -250,6 +270,15 @@ public partial class Main
                 PullPresetStore.Save("hand" + DateTime.Now.ToString("HHmmss"), HandS);
                 presetList = PullPresetStore.List();
             }),
+            HmItem.Do("Copy settings code", () =>
+            {
+                GUIUtility.systemCopyBuffer = PullPresetStore.Export(HandS);
+                OnScreenNotify.SendIT("settings code copied");
+            }),
+            HmItem.Do("Paste settings code", () =>
+            {
+                OnScreenNotify.SendIT(PullPresetStore.Import(GUIUtility.systemCopyBuffer, HandS) ? "settings loaded" : "that is not a settings code");
+            }),
         };
         foreach (string name in PullPresetStore.List())
         {
@@ -289,6 +318,7 @@ public partial class Main
         Visuals vz = visuals;
         List<HmItem> tracers = new List<HmItem>
         {
+            HmItem.Pick("Type", Visuals.TracerTypeNames, () => vz.TracerType, v => vz.TracerType = v),
             HmItem.Pick("From", OriginNames, () => vz.TracerOrigin, v => vz.TracerOrigin = v),
             HmItem.Num("Width", () => vz.TracerWidth, v => vz.TracerWidth = v, 0.002f, 0.08f, "F3"),
             HmItem.Num("End width", () => vz.TracerEndWidth, v => vz.TracerEndWidth = v, 0f, 1f),
@@ -301,7 +331,15 @@ public partial class Main
             HmItem.Toggle("Fade with distance", () => vz.TracerFade, v => vz.TracerFade = v, null, false),
             HmItem.Toggle("Through walls", () => vz.TracerThroughWalls, v => vz.TracerThroughWalls = v, null, false),
         };
-        tracers.AddRange(HandColor(vz.TracerColor, true));
+
+        List<HmItem> tracerColors = HandColor(vz.TracerColor, true);
+        foreach (HmItem ci in tracerColors)
+        {
+            Func<bool>? before = ci.Visible;
+            if (before == null) ci.Visible = () => vz.TracerType != 1;
+            else ci.Visible = () => before() && vz.TracerType != 1;
+        }
+        tracers.AddRange(tracerColors);
 
         List<HmItem> markers = new List<HmItem>
         {
@@ -328,8 +366,34 @@ public partial class Main
             HmItem.Toggle("Tracers", () => vz.TracersEnabled, v => vz.TracersEnabled = v, () => tracers),
             HmItem.Toggle("Boxes", () => vz.BoxesEnabled, v => vz.BoxesEnabled = v, () => boxes),
             HmItem.Toggle("Player markers", () => vz.MarkersEnabled, v => vz.MarkersEnabled = v, () => markers),
+            HmItem.Toggle("Close buzz", () => buzz.Enabled, v => buzz.Enabled = v, () => new List<HmItem>
+            {
+                HmItem.Num("Range (m)", () => buzz.Range, v => buzz.Range = v, 2f, 20f, "F1"),
+                HmItem.Num("Strength", () => buzz.Strength, v => buzz.Strength = v, 0.1f, 1f),
+                HmItem.Pick("Hands", Buzz.HandNames, () => buzz.Hands, v => buzz.Hands = v),
+            }),
+            HmItem.Open("Pointer style", HandPointer),
         };
     }
+
+    private List<HmItem> HandPointer() => new List<HmItem>
+    {
+        HmItem.Toggle("Line", () => Cfg.PointerLine.Value, v => Cfg.PointerLine.Value = v, null, false),
+        HmItem.Num("Line width", () => Cfg.PointerWidth.Value, v => Cfg.PointerWidth.Value = v, 0.002f, 0.05f, "F3"),
+        HmItem.Num("Hit opacity", () => Cfg.PointerHit.Value, v => Cfg.PointerHit.Value = v, 0.1f, 1f),
+        HmItem.Num("Miss opacity", () => Cfg.PointerMiss.Value, v => Cfg.PointerMiss.Value = v, 0f, 1f),
+        HmItem.Num("Miss length", () => Cfg.PointerMissLength.Value, v => Cfg.PointerMissLength.Value = v, 1f, 30f, "F1"),
+        HmItem.Toggle("Fade toward end", () => Cfg.PointerFade.Value, v => Cfg.PointerFade.Value = v, null, false),
+        HmItem.Toggle("Dot", () => Cfg.PointerDot.Value, v => Cfg.PointerDot.Value = v, null, false),
+        HmItem.Num("Dot size", () => Cfg.PointerDotSize.Value, v => Cfg.PointerDotSize.Value = v, 0.02f, 0.3f, "F3"),
+        HmItem.Toggle("Dot grows", () => Cfg.PointerDotGrow.Value, v => Cfg.PointerDotGrow.Value = v, null, false),
+        HmItem.Num("Dot growth", () => Cfg.PointerDotGrowth.Value, v => Cfg.PointerDotGrowth.Value = v, 0f, 0.01f, "F4").When(() => Cfg.PointerDotGrow.Value),
+        HmItem.Pick("Color", ColorSpec.Names, () => Cfg.PointerColorMode.Value, v => Cfg.PointerColorMode.Value = v),
+        HmItem.Num("Hue", () => Cfg.PointerHue.Value, v => Cfg.PointerHue.Value = v, 0f, 1f).When(() => Cfg.PointerColorMode.Value == 1),
+        HmItem.Num("Saturation", () => Cfg.PointerSat.Value, v => Cfg.PointerSat.Value = v, 0f, 1f).When(() => Cfg.PointerColorMode.Value == 1),
+        HmItem.Num("Rainbow speed", () => Cfg.PointerRainbow.Value, v => Cfg.PointerRainbow.Value = v, 0.02f, 1f).When(() => Cfg.PointerColorMode.Value == 2),
+        HmItem.Do("Reset pointer", Cfg.ResetPointer),
+    };
 
     private List<HmItem> HandRoom() => new List<HmItem>
     {
@@ -375,10 +439,23 @@ public partial class Main
         HmItem.Info("Room", () => PhotonNetwork.InRoom && PhotonNetwork.CurrentRoom != null ? PhotonNetwork.CurrentRoom.Name : "-"),
         HmItem.Info("Region", () => PhotonNetwork.IsConnected ? PhotonNetwork.CloudRegion : "-"),
         HmItem.Info("Mods on", () => CountActive().ToString()),
+        HmItem.Info("Menu", () => WiInfo.Version + " " + updater.MenuStatus),
+        HmItem.Info("Game", () => updater.GameStatus),
     };
 
     private List<HmItem> HandSettings() => new List<HmItem>
     {
+        HmItem.Toggle("FPS counter", () => Cfg.FpsEnabled.Value, v => Cfg.FpsEnabled.Value = v, () => new List<HmItem>
+        {
+            HmItem.Pick("Show on", FpsOverlay.DisplayNames, () => Cfg.FpsDisplay.Value, v => Cfg.FpsDisplay.Value = v),
+            HmItem.Pick("Corner", FpsOverlay.CornerNames, () => Cfg.FpsCorner.Value, v => Cfg.FpsCorner.Value = v),
+            HmItem.Num("Size", () => Cfg.FpsScale.Value, v => Cfg.FpsScale.Value = v, 0.7f, 1.8f),
+            HmItem.Num("Opacity", () => Cfg.FpsOpacity.Value, v => Cfg.FpsOpacity.Value = v, 0.3f, 1f),
+            HmItem.Int("Target fps", () => Cfg.FpsTarget.Value, v => Cfg.FpsTarget.Value = v, 30, 240),
+            HmItem.Toggle("Show frame time", () => Cfg.FpsShowMs.Value, v => Cfg.FpsShowMs.Value = v, null, false),
+            HmItem.Toggle("Show ping", () => Cfg.FpsShowPing.Value, v => Cfg.FpsShowPing.Value = v, null, false),
+            HmItem.Toggle("Show frame graph", () => Cfg.FpsGraph.Value, v => Cfg.FpsGraph.Value = v, null, false),
+        }, false),
         HmItem.Pick("Theme", ThemeNames, () => theme, v =>
         {
             ApplyTheme(v);
@@ -408,14 +485,49 @@ public partial class Main
             HmItem.Num("Volume", () => Cfg.SoundVolume.Value, v => Cfg.SoundVolume.Value = v, 0f, 1f),
         }, false),
         HmItem.Toggle("Typing title", () => Cfg.TitleAnimated.Value, v => Cfg.TitleAnimated.Value = v, null, false),
+        HmItem.Toggle("Owner badge", () => Cfg.OwnerBadge.Value, v => Cfg.OwnerBadge.Value = v, () => new List<HmItem>
+        {
+            HmItem.Info("Badge", () => ownerBadge.Status),
+            HmItem.Do("Copy my player id", () => OnScreenNotify.SendIT(OwnerBadge.CopyLocalUserId())),
+        }, false),
         HmItem.Toggle("Discord presence", () => Cfg.RpcEnabled.Value, v => Cfg.RpcEnabled.Value = v, () => new List<HmItem>
         {
             HmItem.Toggle("Show room code", () => Cfg.RpcShowRoomCode.Value, v => Cfg.RpcShowRoomCode.Value = v),
             HmItem.Toggle("Show mods", () => Cfg.RpcShowMods.Value, v => Cfg.RpcShowMods.Value = v),
         }),
+        HmItem.Open("Updates", HandUpdates),
         HmItem.Open("Console", HandSettingsConsole),
         HmItem.Open("Hand menu", HandSettingsMenu),
         HmItem.Do("All off", PanicOff),
+    };
+
+    private List<HmItem> HandUpdateScreen() => new List<HmItem>
+    {
+        HmItem.Info("Update required", () => updater.LatestTag),
+        HmItem.Info("You have", () => WiInfo.Version),
+        HmItem.Do("Open update page", () => Application.OpenURL(updater.ReleasePage)),
+        HmItem.Do("Check again", () =>
+        {
+            if (!updater.Busy) StartCoroutine(updater.CheckAll());
+        }),
+    };
+
+    private List<HmItem> HandUpdates() => new List<HmItem>
+    {
+        HmItem.Toggle("Check menu updates", () => Cfg.UpdateCheck.Value, v => Cfg.UpdateCheck.Value = v, null, false),
+        HmItem.Toggle("Watch game news", () => Cfg.GameNews.Value, v => Cfg.GameNews.Value = v, null, false),
+        HmItem.Do("Check now", () =>
+        {
+            if (!updater.Busy) StartCoroutine(updater.CheckAll());
+        }),
+        HmItem.Do("Open update page", () =>
+        {
+            Application.OpenURL(updater.ReleaseUrl.Length > 0 ? updater.ReleaseUrl : "https://github.com/" + WiInfo.Repo + "/releases");
+        }),
+        HmItem.Do("Open latest post", () =>
+        {
+            if (updater.NewsUrl.Length > 0) Application.OpenURL(updater.NewsUrl);
+        }),
     };
 
     private List<HmItem> HandSettingsConsole() => new List<HmItem>
@@ -506,7 +618,7 @@ public partial class Main
     private List<HmItem> HandConsoleMods()
     {
         List<HmItem> list = new List<HmItem>();
-        foreach ((string key, string label) in ConsoleMods)
+        foreach ((string key, string label, _) in ConsoleMods)
         {
             string k = key;
             list.Add(HmItem.Pick(label, OffOn,

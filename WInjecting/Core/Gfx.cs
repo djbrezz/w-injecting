@@ -10,7 +10,6 @@ internal static class Gfx
 
     public static Material Material(Color c)
     {
-
         if (shader == null) shader = Shader.Find("GUI/Text Shader");
         if (shader == null) shader = Shader.Find("Sprites/Default");
         if (shader == null) shader = Shader.Find("Universal Render Pipeline/Unlit");

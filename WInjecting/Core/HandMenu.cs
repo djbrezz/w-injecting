@@ -11,25 +11,27 @@ internal sealed class HandMenu
     public static readonly string[] SideNames = { "Left hand", "Right hand" };
 
     private const float W = 0.30f;
-    private const float H = 0.405f;
+
+    private const float PanelH = 0.326f;
+    private const float PanelY = -0.0195f;
+    private const float TopBtnY = 0.1605f;
     private const int PerPage = 7;
     private const float RowW = 0.27f;
-    private const float RowH = 0.031f;
-    private const float FirstRowY = 0.1035f;
-    private const float RowPitch = 0.0365f;
+    private const float RowH = 0.030f;
+    private const float FirstRowY = 0.0785f;
+    private const float RowPitch = 0.0345f;
     private const float Depth = 0.01f;
     private const float FrontZ = -0.0075f;
     private const float TextZ = -0.0133f;
-    private const float Pad = 0.009f;
+    private const float Sharp = 0.0005f;
     private const float PressCooldown = 0.2f;
 
     private static readonly Quaternion FaceRot = Quaternion.LookRotation(Vector3.left, Vector3.forward);
     private static readonly string[] Formats = { "F0", "F1", "F2", "F3", "F4", "F5", "F6" };
-    private static readonly Color TextLight = new Color(0.95f, 0.96f, 0.98f, 1f);
-    private static readonly Color TextDim = new Color(0.58f, 0.62f, 0.7f, 1f);
+
+    private Color TextLight = new Color(0.95f, 0.96f, 0.98f, 1f);
+    private Color TextDim = new Color(0.58f, 0.62f, 0.7f, 1f);
     private static readonly Color TextDark = new Color(0.04f, 0.04f, 0.06f, 1f);
-    private static readonly Color Danger = new Color(0.8f, 0.17f, 0.2f, 1f);
-    private static readonly Color DangerDark = new Color(0.46f, 0.12f, 0.15f, 1f);
 
     private sealed class Txt
     {
@@ -59,9 +61,8 @@ internal sealed class HandMenu
         public float Y;
         public HmItem? Item;
         public float LabelMax;
-        public float RightMax;
         public El Main = null!, Aux = null!, Minus = null!, Plus = null!, Value = null!;
-        public Txt Label = null!, Right = null!;
+        public Txt Label = null!;
     }
 
     private sealed class Page
@@ -80,6 +81,8 @@ internal sealed class HandMenu
     private readonly Func<bool> ready;
     private readonly Action disconnect;
     private readonly Action allOff;
+    private readonly Func<bool> locked;
+    private readonly Func<List<HmItem>> lockItems;
 
     private readonly List<El> els = new();
     private readonly List<Page> nav = new();
@@ -109,10 +112,12 @@ internal sealed class HandMenu
     private El? touching;
     private El? held;
 
-    private El frame = null!, panel = null!, header = null!, allOffEl = null!, disconnectEl = null!, homeEl = null!, backEl = null!, prevEl = null!, nextEl = null!;
-    private Txt titleText = null!, crumbText = null!, footerText = null!;
+    private El panel = null!, allOffEl = null!, disconnectEl = null!, homeEl = null!, backEl = null!, prevEl = null!, nextEl = null!;
+    private Txt titleText = null!, crumbText = null!;
+    private string homeSym = "Home";
+    private string backSym = "Back";
 
-    public HandMenu(List<HmTab> tabs, HmTheme theme, Func<string> title, Func<bool> typing, Func<bool> ready, Action disconnect, Action allOff)
+    public HandMenu(List<HmTab> tabs, HmTheme theme, Func<string> title, Func<bool> typing, Func<bool> ready, Action disconnect, Action allOff, Func<bool> locked, Func<List<HmItem>> lockItems)
     {
         this.tabs = tabs;
         this.theme = theme;
@@ -121,6 +126,8 @@ internal sealed class HandMenu
         this.ready = ready;
         this.disconnect = disconnect;
         this.allOff = allOff;
+        this.locked = locked;
+        this.lockItems = lockItems;
     }
 
     private static Color Solid(Color c) => new Color(c.r, c.g, c.b, 1f);
@@ -262,10 +269,16 @@ internal sealed class HandMenu
     private List<HmItem> RootItems()
     {
         List<HmItem> list = new List<HmItem>();
+        foreach (HmItem screen in lockItems())
+        {
+            screen.Visible = locked;
+            list.Add(screen);
+        }
         foreach (HmTab t in tabs)
         {
             HmItem it = HmItem.Open(t.Name, t.Build);
-            if (t.Visible != null) it.Visible = t.Visible;
+            Func<bool>? tabVisible = t.Visible;
+            it.Visible = () => !locked() && (tabVisible == null || tabVisible());
             list.Add(it);
         }
         return list;
@@ -291,6 +304,7 @@ internal sealed class HandMenu
 
     private void FlipPage(int dir)
     {
+        if (pageCount <= 1) return;
         Page p = Cur;
         p.Index = ((p.Index + dir) % pageCount + pageCount) % pageCount;
         Refresh();
@@ -299,6 +313,7 @@ internal sealed class HandMenu
     private void Refresh()
     {
         if (nav.Count == 0) return;
+        if (nav.Count > 1 && locked()) nav.RemoveRange(1, nav.Count - 1);
         Page p = Cur;
         if (p.Items == null) p.Items = p.Build();
 
@@ -319,30 +334,19 @@ internal sealed class HandMenu
             if (s.Item != item || item == null) ConfigureSlot(s, item);
         }
 
-        bool sub = nav.Count > 1;
-        homeEl.Interactive = sub;
-        backEl.Interactive = sub;
-        bool pages = pageCount > 1;
-        prevEl.Interactive = pages;
-        nextEl.Interactive = pages;
+        homeEl.Interactive = true;
+        backEl.Interactive = true;
+        prevEl.Interactive = true;
+        nextEl.Interactive = true;
     }
 
-    private void LeftLabel(Slot s, float x, float maxWidth)
+    private void CenterLabel(Slot s, float x, float maxWidth)
     {
-        SetAnchor(s.Label.Tm, TextAnchor.MiddleLeft);
+        SetAnchor(s.Label.Tm, TextAnchor.MiddleCenter);
         s.Label.Tm.transform.localPosition = new Vector3(x, s.Y, TextZ);
         s.Label.LastMax = -1f;
         s.LabelMax = maxWidth;
         Show(s.Label.Tm, true);
-    }
-
-    private void RightText(Slot s, float x, float maxWidth)
-    {
-        SetAnchor(s.Right.Tm, TextAnchor.MiddleRight);
-        s.Right.Tm.transform.localPosition = new Vector3(x, s.Y, TextZ);
-        s.Right.LastMax = -1f;
-        s.RightMax = maxWidth;
-        Show(s.Right.Tm, true);
     }
 
     private void ConfigureSlot(Slot s, HmItem? it)
@@ -356,7 +360,6 @@ internal sealed class HandMenu
             Show(e, false);
         }
         Show(s.Label.Tm, false);
-        Show(s.Right.Tm, false);
         s.Item = it;
         if (it == null) return;
 
@@ -366,16 +369,16 @@ internal sealed class HandMenu
             case HmKind.Toggle:
             {
                 bool sub = item.Children != null;
-                float w = sub ? 0.231f : RowW;
-                float cx = sub ? -0.0195f : 0f;
+                float w = sub ? 0.234f : RowW;
+                float cx = sub ? -0.018f : 0f;
                 Size(s.Main, cx, s.Y, w, RowH);
                 Show(s.Main, true);
                 s.Main.Interactive = true;
                 s.Main.Press = () => ToggleItem(item);
-                LeftLabel(s, cx - w / 2f + Pad, w - 2f * Pad);
+                CenterLabel(s, cx, w - 0.012f);
                 if (sub)
                 {
-                    Place(s.Aux, 0.117f, s.Y);
+                    Place(s.Aux, 0.1185f, s.Y);
                     Show(s.Aux, true);
                     s.Aux.Interactive = true;
                     s.Aux.Press = () => Push(item);
@@ -384,8 +387,8 @@ internal sealed class HandMenu
             }
             case HmKind.Number:
             {
-                Place(s.Minus, -0.1185f, s.Y);
-                Place(s.Plus, 0.1185f, s.Y);
+                Place(s.Minus, -0.12f, s.Y);
+                Place(s.Plus, 0.12f, s.Y);
                 Place(s.Value, 0f, s.Y);
                 Show(s.Minus, true);
                 Show(s.Plus, true);
@@ -396,8 +399,7 @@ internal sealed class HandMenu
                 s.Plus.Repeat = true;
                 s.Minus.Press = () => StepNum(item, -1);
                 s.Plus.Press = () => StepNum(item, 1);
-                LeftLabel(s, -0.099f + Pad, 0.12f);
-                RightText(s, 0.099f - Pad, 0.06f);
+                CenterLabel(s, 0f, 0.192f);
                 break;
             }
             case HmKind.Choice:
@@ -406,8 +408,7 @@ internal sealed class HandMenu
                 Show(s.Main, true);
                 s.Main.Interactive = true;
                 s.Main.Press = () => CycleItem(item);
-                LeftLabel(s, -RowW / 2f + Pad, 0.14f);
-                RightText(s, RowW / 2f - Pad, 0.095f);
+                CenterLabel(s, 0f, RowW - 0.012f);
                 break;
             }
             case HmKind.Link:
@@ -416,16 +417,14 @@ internal sealed class HandMenu
                 Show(s.Main, true);
                 s.Main.Interactive = true;
                 s.Main.Press = () => Push(item);
-                LeftLabel(s, -RowW / 2f + Pad, 0.2f);
-                RightText(s, RowW / 2f - Pad, 0.02f);
+                CenterLabel(s, 0f, RowW - 0.012f);
                 break;
             }
             case HmKind.Info:
             {
                 Size(s.Main, 0f, s.Y, RowW, RowH);
                 Show(s.Main, true);
-                LeftLabel(s, -RowW / 2f + Pad, 0.1f);
-                RightText(s, RowW / 2f - Pad, 0.14f);
+                CenterLabel(s, 0f, RowW - 0.012f);
                 break;
             }
             default:
@@ -434,11 +433,7 @@ internal sealed class HandMenu
                 Show(s.Main, true);
                 s.Main.Interactive = true;
                 s.Main.Press = () => item.Run?.Invoke();
-                SetAnchor(s.Label.Tm, TextAnchor.MiddleCenter);
-                s.Label.Tm.transform.localPosition = new Vector3(0f, s.Y, TextZ);
-                s.Label.LastMax = -1f;
-                s.LabelMax = RowW - 2f * Pad;
-                Show(s.Label.Tm, true);
+                CenterLabel(s, 0f, RowW - 0.012f);
                 break;
             }
         }
@@ -575,41 +570,37 @@ internal sealed class HandMenu
 
     private void UpdateStatic()
     {
-        Color accent = Solid(theme.Accent);
         Color panelC = Solid(theme.Panel);
         Color card = Solid(theme.Card);
         Color button = Solid(theme.Button);
+        Color accent = Solid(theme.Accent);
+        TextLight = Color.Lerp(panelC, Color.white, 0.94f);
+        TextDim = Color.Lerp(panelC, Color.white, 0.55f);
 
-        frame.Idle = accent;
         panel.Idle = panelC;
-        header.Idle = card;
 
         string t = title();
         if (typing()) t += "_";
-        SetText(titleText, t, 0.15f, accent);
-
-        allOffEl.Idle = Danger;
-        disconnectEl.Idle = DangerDark;
-        SetText(allOffEl.Text!, "All off", 0.12f, TextLight);
-        SetText(disconnectEl.Text!, "Disconnect", 0.12f, TextLight);
+        SetText(titleText, t, 0.27f, Solid(theme.Alt));
 
         bool sub = nav.Count > 1;
-        string crumb = Cur.Title;
-        if (sub) crumb = nav[nav.Count - 2].Title + " > " + crumb;
-        SetText(crumbText, crumb, 0.1f, TextDim);
 
-        homeEl.Idle = sub ? button : card;
-        backEl.Idle = homeEl.Idle;
-        SetText(homeEl.Text!, "Home", 0.12f, sub ? TextLight : TextDim);
-        SetText(backEl.Text!, "Back", 0.12f, sub ? TextLight : TextDim);
+        SetText(crumbText, sub ? Cur.Title : "", 0.27f, TextDim);
 
-        bool pages = pageCount > 1;
-        prevEl.Idle = pages ? button : card;
-        nextEl.Idle = prevEl.Idle;
-        SetText(prevEl.Text!, "<", 0.05f, pages ? TextLight : TextDim);
-        SetText(nextEl.Text!, ">", 0.05f, pages ? TextLight : TextDim);
+        disconnectEl.Idle = button;
+        allOffEl.Idle = button;
+        SetText(disconnectEl.Text!, "Disconnect", 0.12f, OnText(button));
+        SetText(allOffEl.Text!, "All off", 0.12f, OnText(button));
 
-        SetText(footerText, "Page " + (Cur.Index + 1) + " of " + pageCount, 0.2f, TextDim);
+        homeEl.Idle = button;
+        backEl.Idle = button;
+        SetText(homeEl.Text!, homeSym, 0.12f, TextLight);
+        SetText(backEl.Text!, backSym, 0.12f, TextLight);
+
+        prevEl.Idle = button;
+        nextEl.Idle = button;
+        SetText(prevEl.Text!, "<", 0.05f, TextLight);
+        SetText(nextEl.Text!, ">", 0.05f, TextLight);
     }
 
     private void UpdateSlots()
@@ -617,7 +608,6 @@ internal sealed class HandMenu
         Color accent = Solid(theme.Accent);
         Color button = Solid(theme.Button);
         Color card = Solid(theme.Card);
-        Color accentSoft = Color.Lerp(accent, Color.white, 0.25f);
 
         foreach (Slot s in slots)
         {
@@ -643,8 +633,8 @@ internal sealed class HandMenu
                     s.Minus.Idle = button;
                     s.Plus.Idle = button;
                     s.Value.Idle = card;
-                    SetText(s.Label, it.Text, s.LabelMax, TextLight);
-                    SetText(s.Right, it.GetNum!().ToString(Formats[Mathf.Clamp(it.Decimals, 0, 6)], CultureInfo.InvariantCulture), s.RightMax, accentSoft);
+                    string val = it.GetNum!().ToString(Formats[Mathf.Clamp(it.Decimals, 0, 6)], CultureInfo.InvariantCulture);
+                    SetText(s.Label, it.Text + ": " + val, s.LabelMax, TextLight);
                     SetText(s.Minus.Text!, "-", 0.03f, TextLight);
                     SetText(s.Plus.Text!, "+", 0.03f, TextLight);
                     break;
@@ -653,22 +643,20 @@ internal sealed class HandMenu
                 {
                     s.Main.Idle = button;
                     int idx = Mathf.Clamp(it.GetIdx!(), 0, Mathf.Max(0, it.Names.Length - 1));
-                    SetText(s.Label, it.Text, s.LabelMax, TextLight);
-                    SetText(s.Right, it.Names.Length > 0 ? it.Names[idx] : "-", s.RightMax, accentSoft);
+                    string name = it.Names.Length > 0 ? it.Names[idx] : "-";
+                    SetText(s.Label, it.Text + ": " + name, s.LabelMax, TextLight);
                     break;
                 }
                 case HmKind.Link:
                 {
                     s.Main.Idle = button;
                     SetText(s.Label, it.Text, s.LabelMax, TextLight);
-                    SetText(s.Right, ">", s.RightMax, TextDim);
                     break;
                 }
                 case HmKind.Info:
                 {
                     s.Main.Idle = card;
-                    SetText(s.Label, it.Label, s.LabelMax, TextDim);
-                    SetText(s.Right, it.Text, s.RightMax, TextLight);
+                    SetText(s.Label, it.Label + ": " + it.Text, s.LabelMax, TextLight);
                     break;
                 }
                 default:
@@ -721,50 +709,47 @@ internal sealed class HandMenu
         Color panelC = Solid(theme.Panel);
         Color card = Solid(theme.Card);
         Color button = Solid(theme.Button);
-        Color accent = Solid(theme.Accent);
 
-        frame = Box("frame", 0f, 0f, W + 0.006f, H + 0.006f, 0.004f, 0.0035f, 0.0185f, accent, false, null, 0f);
-        panel = Box("panel", 0f, 0f, W, H, Depth, 0f, 0.0155f, panelC, false, null, 0f);
-        header = Box("header", 0f, 0.1775f, RowW, 0.04f, 0.006f, -0.008f, 0.009f, card, false, null, 0f);
+        homeSym = Symbol("\u2302", "Home");
+        backSym = Symbol("\u2190", "Back");
 
-        titleText = NewText("title", TextAnchor.MiddleLeft, 0.0034f);
-        titleText.Tm.transform.localPosition = new Vector3(-RowW / 2f + Pad, 0.1775f, -0.0122f);
-        crumbText = NewText("crumb", TextAnchor.MiddleRight, 0.0017f);
-        crumbText.Tm.transform.localPosition = new Vector3(RowW / 2f - Pad, 0.1775f, -0.0122f);
+        panel = Box("panel", 0f, PanelY, W, PanelH, Depth, 0f, Sharp, panelC, false, null, 0f);
 
-        allOffEl = Box("alloff", -0.0695f, 0.1385f, 0.131f, 0.028f, Depth, FrontZ, 0.007f, Danger, true, "All off", 0.0022f);
-        allOffEl.Press = () => allOff();
-        disconnectEl = Box("disconnect", 0.0695f, 0.1385f, 0.131f, 0.028f, Depth, FrontZ, 0.007f, DangerDark, true, "Disconnect", 0.0022f);
+        titleText = NewText("title", TextAnchor.MiddleCenter, 0.0032f);
+        titleText.Tm.transform.localPosition = new Vector3(0f, 0.1245f, -0.0065f);
+        crumbText = NewText("crumb", TextAnchor.MiddleCenter, 0.0016f);
+        crumbText.Tm.transform.localPosition = new Vector3(0f, 0.1055f, -0.0065f);
+
+        disconnectEl = Box("disconnect", -0.0695f, TopBtnY, 0.131f, 0.024f, Depth, FrontZ, Sharp, button, true, "Disconnect", 0.0021f);
         disconnectEl.Press = () => disconnect();
+        allOffEl = Box("alloff", 0.0695f, TopBtnY, 0.131f, 0.024f, Depth, FrontZ, Sharp, button, true, "All off", 0.0021f);
+        allOffEl.Press = () => allOff();
 
         for (int i = 0; i < PerPage; i++)
         {
             float y = FirstRowY - i * RowPitch;
             Slot s = new Slot { Y = y };
-            s.Main = Box("row" + i, 0f, y, RowW, RowH, Depth, FrontZ, 0.007f, button, false, null, 0f);
-            s.Aux = Box("aux" + i, 0.117f, y, 0.036f, RowH, Depth, FrontZ, 0.007f, button, false, ">", 0.0026f);
-            s.Minus = Box("minus" + i, -0.1185f, y, 0.033f, RowH, Depth, FrontZ, 0.007f, button, false, "-", 0.0032f);
-            s.Plus = Box("plus" + i, 0.1185f, y, 0.033f, RowH, Depth, FrontZ, 0.007f, button, false, "+", 0.0032f);
-            s.Value = Box("value" + i, 0f, y, 0.198f, RowH, Depth, FrontZ, 0.007f, card, false, null, 0f);
-            s.Label = NewText("label" + i, TextAnchor.MiddleLeft, 0.0023f);
-            s.Right = NewText("right" + i, TextAnchor.MiddleRight, 0.0023f);
+            s.Main = Box("row" + i, 0f, y, RowW, RowH, Depth, FrontZ, Sharp, button, false, null, 0f);
+            s.Aux = Box("aux" + i, 0.1185f, y, 0.033f, RowH, Depth, FrontZ, Sharp, button, false, ">", 0.0024f);
+            s.Minus = Box("minus" + i, -0.12f, y, 0.03f, RowH, Depth, FrontZ, Sharp, button, false, "-", 0.003f);
+            s.Plus = Box("plus" + i, 0.12f, y, 0.03f, RowH, Depth, FrontZ, Sharp, button, false, "+", 0.003f);
+            s.Value = Box("value" + i, 0f, y, 0.204f, RowH, Depth, FrontZ, Sharp, card, false, null, 0f);
+            s.Label = NewText("label" + i, TextAnchor.MiddleCenter, 0.0022f);
             slots[i] = s;
             ConfigureSlot(s, null);
         }
 
-        homeEl = Box("home", -0.0695f, -0.1505f, 0.131f, 0.028f, Depth, FrontZ, 0.007f, button, true, "Home", 0.0022f);
+        homeEl = Box("home", -0.0695f, -0.1625f, 0.131f, 0.024f, Depth, FrontZ, Sharp, button, true, homeSym, homeSym == "Home" ? 0.0021f : 0.0042f);
         homeEl.Press = () => GoHome();
-        backEl = Box("back", 0.0695f, -0.1505f, 0.131f, 0.028f, Depth, FrontZ, 0.007f, button, true, "Back", 0.0022f);
+        backEl = Box("back", 0.0695f, -0.1625f, 0.131f, 0.024f, Depth, FrontZ, Sharp, button, true, backSym, backSym == "Back" ? 0.0021f : 0.0042f);
         backEl.Press = () => Pop();
 
-        footerText = NewText("footer", TextAnchor.MiddleCenter, 0.0016f);
-        footerText.Tm.transform.localPosition = new Vector3(0f, -0.1865f, -0.0065f);
-
-        prevEl = Box("prev", -0.1945f, -0.006f, 0.058f, 0.25f, Depth, FrontZ, 0.012f, button, true, "<", 0.0062f);
+        prevEl = Box("prev", -0.1945f, -0.014f, 0.058f, 0.27f, Depth, FrontZ, Sharp, button, true, "<", 0.0062f);
         prevEl.Press = () => FlipPage(-1);
-        nextEl = Box("next", 0.1945f, -0.006f, 0.058f, 0.25f, Depth, FrontZ, 0.012f, button, true, ">", 0.0062f);
+        nextEl = Box("next", 0.1945f, -0.014f, 0.058f, 0.27f, Depth, FrontZ, Sharp, button, true, ">", 0.0062f);
         nextEl.Press = () => FlipPage(1);
 
+        Color accent = Solid(theme.Accent);
         dot = GameObject.CreatePrimitive(PrimitiveType.Sphere);
         dot.name = "WInjecting_HandMenuDot";
         Collider? col = dot.GetComponent<Collider>();
@@ -967,6 +952,13 @@ internal sealed class HandMenu
             if (font.GetCharacterInfo(ch, out CharacterInfo ci, 64, FontStyle.Bold)) px += ci.advance;
         }
         return px * size * 0.1f;
+    }
+
+    private string Symbol(string glyph, string fallback)
+    {
+        if (font == null) return fallback;
+        font.RequestCharactersInTexture(glyph, 64, FontStyle.Bold);
+        return font.GetCharacterInfo(glyph[0], out CharacterInfo _, 64, FontStyle.Bold) ? glyph : fallback;
     }
 
     private static Font LoadFont()

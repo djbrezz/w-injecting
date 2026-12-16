@@ -89,4 +89,5 @@ internal sealed class HmTheme
     public Color Hover = new Color(0.25f, 0.25f, 0.31f, 1f);
     public Color Track = new Color(0.2f, 0.2f, 0.25f, 1f);
     public Color Accent = new Color(0f, 0.6f, 1f, 1f);
+    public Color Alt = new Color(0f, 0.6f, 1f, 1f);
 }

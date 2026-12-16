@@ -35,6 +35,29 @@ internal static class PullPresetStore
         config.Enabled = enabled;
     }
 
+    public const string CodePrefix = "wi-pull:";
+
+    public static string Export(PullConfig config) =>
+        CodePrefix + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(config)));
+
+    public static bool Import(string code, PullConfig config)
+    {
+        code = code.Trim();
+        if (!code.StartsWith(CodePrefix)) return false;
+        try
+        {
+            string json = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(code.Substring(CodePrefix.Length)));
+            bool enabled = config.Enabled;
+            JsonUtility.FromJsonOverwrite(json, config);
+            config.Enabled = enabled;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static void Delete(string name)
     {
         string path = Path.Combine(Folder, SafeName(name) + ".json");

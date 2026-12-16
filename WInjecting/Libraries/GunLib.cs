@@ -1,6 +1,7 @@
 using GorillaLocomotion;
 using UnityEngine;
 using WInjecting.Core;
+using WInjecting.Stuff;
 
 namespace WInjecting.Libraries;
 
@@ -20,6 +21,7 @@ public sealed class GunLib
     private LineRenderer? line;
     private Transform? dot;
     private Material? lineMat, dotMat;
+    private readonly ColorSpec spec = new();
 
     public static bool TryGetRay(int mode, GTPlayer p, out Vector3 origin, out Vector3 dir)
     {
@@ -72,20 +74,31 @@ public sealed class GunLib
 
         if (!root.activeSelf) root.SetActive(true);
 
-        float a = hit ? 0.9f : 0.3f;
-        Color lc = new Color(c.r, c.g, c.b, a);
-        line.startColor = lc;
-        line.endColor = lc;
+        spec.Mode = Cfg.PointerColorMode.Value;
+        spec.Hue = Cfg.PointerHue.Value;
+        spec.Sat = Cfg.PointerSat.Value;
+        spec.RainbowSpeed = Cfg.PointerRainbow.Value;
+        Color col = spec.Get(c);
+
+        float a = hit ? Cfg.PointerHit.Value : Cfg.PointerMiss.Value;
+        float w = Cfg.PointerWidth.Value;
+        line.enabled = Cfg.PointerLine.Value;
+        line.startWidth = w;
+        line.endWidth = w;
+        line.startColor = new Color(col.r, col.g, col.b, a);
+        line.endColor = new Color(col.r, col.g, col.b, Cfg.PointerFade.Value ? a * 0.2f : a);
         line.SetPosition(0, from);
         line.SetPosition(1, to);
 
-        dot.gameObject.SetActive(hit);
-        if (hit)
+        bool showDot = hit && Cfg.PointerDot.Value;
+        dot.gameObject.SetActive(showDot);
+        if (showDot)
         {
             float d = Vector3.Distance(from, to);
+            float size = Cfg.PointerDotSize.Value + (Cfg.PointerDotGrow.Value ? d * Cfg.PointerDotGrowth.Value : 0f);
             dot.position = to;
-            dot.localScale = Vector3.one * (0.06f + d * 0.003f);
-            dotMat.color = new Color(c.r, c.g, c.b, 1f);
+            dot.localScale = Vector3.one * size;
+            dotMat.color = new Color(col.r, col.g, col.b, 1f);
         }
     }
 

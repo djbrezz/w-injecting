@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using GorillaLocomotion;
 using GorillaNetworking;
@@ -17,6 +18,7 @@ public partial class Main : MonoBehaviour
     private readonly ConsoleAdmin consoleAdmin = new();
     private int TabCount => consoleAdmin.IsAdmin && Cfg.ConsoleEnabled.Value ? Tabs.Length : Tabs.Length - 1;
     private string consoleTarget = "";
+    private string consoleFilter = "";
     private string noticeText = "";
     private string cmdName = "";
     private string cmdArgs = "";
@@ -34,6 +36,7 @@ public partial class Main : MonoBehaviour
     private static readonly string[] ControllerButtonIds = { "trigger", "grip", "primary", "secondary", "thumbstick" };
     private static readonly string[] ControllerButtonLabels = { "Trigger", "Grip", "Primary", "Secondary", "Stick" };
     private bool disruptiveShown;
+    private bool pointerShown;
     private bool modsShown = true;
     private float crashArmedUntil;
     private int sleepMs = 1000;
@@ -55,6 +58,14 @@ public partial class Main : MonoBehaviour
 
     private readonly Movement movement = new();
     private readonly Visuals visuals = new();
+    private readonly Updater updater = new();
+    private readonly OwnerBadge ownerBadge = new();
+    private readonly Timeline timeline = new();
+    private float nextUpdateCheck;
+    private bool updateRetryArmed;
+    private readonly Buzz buzz = new();
+    private readonly FpsOverlay fpsOverlay = new();
+    private readonly FpsHud fpsHud = new();
     private readonly Hands hands = new();
     private readonly Presence presence = new();
     private readonly Loader loader = new();
@@ -84,16 +95,22 @@ public partial class Main : MonoBehaviour
     private Color accentColor = new Color(0.0f, 0.6f, 1f, 1f);
     private Color hoverColor = new Color(0.25f, 0.25f, 0.31f, 1f);
     private Color trackColor = new Color(0.2f, 0.2f, 0.25f, 1f);
+    private Color altColor = new Color(0f, 0.6f, 1f, 1f);
+    private Pal palNow = new(), palFrom = new(), palTo = new();
+    private float palT = 1f;
+    private bool themeReady;
 
-    private static readonly string[] ThemeNames = { "Ocean", "Violet", "Rose", "Mint", "Amber", "Slate" };
-    private static readonly (float hue, float sat, Color accent)[] Themes =
+    private static readonly string[] ThemeNames = { "Ocean", "Violet", "Rose", "Mint", "Amber", "Slate", "Christmas" };
+
+    private static readonly (float hue, float sat, Color accent, Color alt)[] Themes =
     {
-        (0.667f, 0.20f, new Color(0.00f, 0.60f, 1.00f, 1f)),
-        (0.720f, 0.22f, new Color(0.58f, 0.42f, 1.00f, 1f)),
-        (0.930f, 0.20f, new Color(1.00f, 0.36f, 0.56f, 1f)),
-        (0.450f, 0.20f, new Color(0.10f, 0.78f, 0.58f, 1f)),
-        (0.080f, 0.20f, new Color(1.00f, 0.64f, 0.16f, 1f)),
-        (0.640f, 0.08f, new Color(0.60f, 0.68f, 0.82f, 1f)),
+        (0.667f, 0.62f, new Color(0.00f, 0.62f, 1.00f, 1f), new Color(0.00f, 0.62f, 1.00f, 1f)),
+        (0.720f, 0.58f, new Color(0.62f, 0.42f, 1.00f, 1f), new Color(0.62f, 0.42f, 1.00f, 1f)),
+        (0.930f, 0.52f, new Color(1.00f, 0.34f, 0.58f, 1f), new Color(1.00f, 0.34f, 0.58f, 1f)),
+        (0.450f, 0.58f, new Color(0.10f, 0.82f, 0.60f, 1f), new Color(0.10f, 0.82f, 0.60f, 1f)),
+        (0.080f, 0.58f, new Color(1.00f, 0.62f, 0.12f, 1f), new Color(1.00f, 0.62f, 0.12f, 1f)),
+        (0.640f, 0.24f, new Color(0.62f, 0.70f, 0.86f, 1f), new Color(0.62f, 0.70f, 0.86f, 1f)),
+        (0.370f, 0.66f, new Color(0.92f, 0.18f, 0.22f, 1f), new Color(1.00f, 0.84f, 0.38f, 1f)),
     };
     private int theme;
 
@@ -110,21 +127,53 @@ public partial class Main : MonoBehaviour
 
         float hue = t.hue;
         Color accent = t.accent;
+        Color alt = t.alt;
         if (Cfg.CustomAccent.Value)
         {
             hue = Cfg.AccentHue.Value;
             accent = Color.HSVToRGB(hue, Cfg.AccentSat.Value, 1f);
+            alt = accent;
         }
 
-        windowColor = Color.HSVToRGB(hue, t.sat, 0.10f);
-        cardColor = Color.HSVToRGB(hue, t.sat, 0.15f);
-        buttonColor = Color.HSVToRGB(hue, t.sat, 0.22f);
-        hoverColor = Color.HSVToRGB(hue, t.sat, 0.31f);
-        trackColor = Color.HSVToRGB(hue, t.sat, 0.25f);
-        accentColor = accent;
+        Pal to = new Pal
+        {
+            Window = Color.HSVToRGB(hue, t.sat, 0.10f),
+            Card = Color.HSVToRGB(hue, t.sat, 0.155f),
+            Button = Color.HSVToRGB(hue, t.sat * 0.92f, 0.25f),
+            Hover = Color.HSVToRGB(hue, t.sat * 0.8f, 0.36f),
+            Track = Color.HSVToRGB(hue, t.sat, 0.29f),
+            Accent = accent,
+            Alt = alt
+        };
+
+        if (!themeReady)
+        {
+            themeReady = true;
+            palNow = to.Copy();
+            palT = 1f;
+            AssignPalette(palNow);
+        }
+        else
+        {
+            palFrom = palNow.Copy();
+            palTo = to;
+            palT = 0f;
+        }
+    }
+
+    private void AssignPalette(Pal p)
+    {
+        windowColor = p.Window;
+        cardColor = p.Card;
+        buttonColor = p.Button;
+        hoverColor = p.Hover;
+        trackColor = p.Track;
+        accentColor = p.Accent;
+        altColor = p.Alt;
         hands.Tint = accentColor;
         movement.PointerColor = accentColor;
         visuals.Tint = accentColor;
+        timeline.Tint = accentColor;
         SyncHandTheme();
         stylesReady = false;
     }
@@ -164,9 +213,10 @@ public partial class Main : MonoBehaviour
         loader.Add("interface", 1f, () => stylesReady ? 1f : 0f);
         loader.Add("player", 2f, WaitForGame);
 
+        movement.OnReturn = timeline.NewAttempt;
         StartHandMenu();
 
-        Debug.Log("[w injecting] Main started");
+        Debug.Log("[w injecting] Main started, build 0.2.2");
     }
 
     private float WaitForGame()
@@ -190,6 +240,18 @@ public partial class Main : MonoBehaviour
     {
         ConsoleBridge.Pump();
         consoleAdmin.Tick(Cfg.ConsoleEnabled.Value && loader.Done);
+
+        if (loader.Done && !updater.Busy && Time.unscaledTime >= nextUpdateCheck)
+        {
+            nextUpdateCheck = Time.unscaledTime + 21600f;
+            StartCoroutine(updater.Startup());
+        }
+        if (!updater.MenuCheckFailed) updateRetryArmed = false;
+        else if (!updater.Busy && !updateRetryArmed)
+        {
+            updateRetryArmed = true;
+            nextUpdateCheck = Time.unscaledTime + 300f;
+        }
         if (tab >= TabCount) { tab = 0; pendingTab = 0; }
         loader.Tick();
         if (loader.Done && !loadChimed)
@@ -210,11 +272,23 @@ public partial class Main : MonoBehaviour
         StepAnims(dt * Cfg.AnimSpeed.Value);
         StepTitle(dt);
 
+        if (palT < 1f)
+        {
+            palT = Mathf.Min(1f, palT + dt / 0.45f);
+            float pe = palT * palT * (3f - 2f * palT);
+            palNow = Pal.Lerp(palFrom, palTo, pe);
+            AssignPalette(palNow);
+        }
+
         if (themeDirtyAt > 0f && Time.unscaledTime >= themeDirtyAt)
         {
             themeDirtyAt = -1f;
             ApplyTheme(theme);
         }
+
+        buzz.Tick();
+        fpsOverlay.Tick(Cfg.FpsEnabled.Value);
+        fpsHud.Update(fpsOverlay);
 
         if (PhotonNetwork.InRoom && PhotonNetwork.CurrentRoom != null)
             lastRoom = PhotonNetwork.CurrentRoom.Name;
@@ -255,12 +329,18 @@ public partial class Main : MonoBehaviour
         }
     }
 
-    private void FixedUpdate() => movement.Tick();
+    private void FixedUpdate()
+    {
+        movement.Tick();
+        timeline.Tick(movement.BoostsPaused);
+    }
 
     private void LateUpdate()
     {
         hands.Tick();
         visuals.Tick();
+        ownerBadge.Tick(Cfg.OwnerBadge.Value);
+        timeline.Draw();
         movement.PointerFrame();
         handMenu?.Tick();
     }
@@ -272,7 +352,13 @@ public partial class Main : MonoBehaviour
         movement.Gun.Dispose();
         visuals.DisableAll();
         hands.DisableAll();
+        buzz.DisableAll();
+        timeline.DisableAll();
+        timeline.Dispose();
+        fpsOverlay.Dispose();
+        fpsHud.Dispose();
         handMenu?.Dispose();
+        ownerBadge.Dispose();
         presence.Dispose();
     }
 
@@ -285,9 +371,17 @@ public partial class Main : MonoBehaviour
         }
 
         DrawLoading();
+        fpsOverlay.Draw();
 
         float raw = GetAnim("open");
         if (!open && raw < 0.01f) return;
+
+        if (updater.Available)
+        {
+            uiAlpha = raw;
+            DrawUpdateGate(raw);
+            return;
+        }
 
         openAlpha = raw * Cfg.Opacity.Value;
         uiAlpha = openAlpha;
@@ -345,6 +439,7 @@ public partial class Main : MonoBehaviour
         GUILayout.BeginVertical(GUILayout.Width(110f));
         DrawTabs();
         GUILayout.FlexibleSpace();
+        if (updater.Available && Btn("Get " + updater.LatestTag)) Application.OpenURL(updater.ReleaseUrl);
         if (Btn("Close")) open = false;
         GUILayout.EndVertical();
 
@@ -376,6 +471,32 @@ public partial class Main : MonoBehaviour
         GUILayout.EndHorizontal();
 
         GUI.DragWindow(new Rect(0f, 0f, WinW, 30f));
+    }
+
+    private GUIStyle? gateTitleStyle;
+
+    private void DrawUpdateGate(float alpha)
+    {
+        gateTitleStyle ??= new GUIStyle(titleStyle) { fontSize = 38, alignment = TextAnchor.MiddleCenter };
+        Color old = GUI.color;
+        GUI.color = new Color(1f, 1f, 1f, alpha);
+        if (Event.current.type == EventType.Repaint)
+            Tex(new Rect(0f, 0f, Screen.width, Screen.height), new Color(windowColor.r, windowColor.g, windowColor.b, 1f));
+
+        const float w = 420f, h = 250f;
+        GUILayout.BeginArea(new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h));
+        GUILayout.Label("Update required", gateTitleStyle, GUILayout.Height(56f));
+        GUILayout.Space(6f);
+        GUILayout.Label("Version " + updater.LatestTag + " is out, you have " + WiInfo.Version, centerStyle);
+        GUILayout.Label("The menu is locked until you update", centerStyle);
+        GUILayout.Space(16f);
+        if (Btn("Get " + updater.LatestTag)) Application.OpenURL(updater.ReleasePage);
+        GUILayout.Space(6f);
+        if (Btn("Check again") && !updater.Busy) StartCoroutine(updater.CheckAll());
+        GUILayout.Space(6f);
+        if (Btn("All off")) PanicOff();
+        GUILayout.EndArea();
+        GUI.color = old;
     }
 
     private string? cachedText;
@@ -627,14 +748,44 @@ public partial class Main : MonoBehaviour
         GUILayout.EndVertical();
 
         GUILayout.BeginVertical(cardStyle);
-        movement.ZipEnabled = Toggle(movement.ZipEnabled, "Zip");
-        Expand(movement.ZipEnabled, () =>
+        movement.SwingEnabled = Toggle(movement.SwingEnabled, "Swing");
+        Expand(movement.SwingEnabled, () =>
         {
-            movement.ZipRange = Slider("Range", movement.ZipRange, 5f, 100f, "F0");
-            movement.ZipSpeed = Slider("Speed", movement.ZipSpeed, 8f, 45f, "F0");
+            movement.SwingRange = Slider("Range", movement.SwingRange, 5f, 100f, "F0");
+            movement.SwingReel = Slider("Reel in", movement.SwingReel, 0f, 8f, "F1");
+            movement.SwingStiff = Slider("Rope tightness", movement.SwingStiff, 15f, 120f, "F0");
+            movement.SwingMax = Slider("Max speed", movement.SwingMax, 8f, 45f, "F0");
             GUILayout.Label("Button", labelStyle);
-            movement.ZipButton = Segmented(movement.ZipButton, Movement.ButtonNames);
-            movement.ZipAim = SegRow("Aim", movement.ZipAim, Movement.DirectionNames);
+            movement.SwingButton = Segmented(movement.SwingButton, Movement.ButtonNames);
+            movement.SwingAim = SegRow("Aim", movement.SwingAim, Movement.DirectionNames);
+        });
+        GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
+        movement.RescueEnabled = Toggle(movement.RescueEnabled, "Rescue");
+        Expand(movement.RescueEnabled, () =>
+        {
+            movement.RescueDrop = Slider("Fall distance", movement.RescueDrop, 6f, 40f, "F0");
+        });
+        GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
+        timeline.RewindEnabled = Toggle(timeline.RewindEnabled, "Rewind");
+        Expand(timeline.RewindEnabled, () =>
+        {
+            GUILayout.Label("Hold to rewind", labelStyle);
+            timeline.RewindButton = Segmented(timeline.RewindButton, Movement.ButtonNames);
+            timeline.RewindSpeed = Slider("Speed", timeline.RewindSpeed, 0.5f, 4f, "F1");
+            timeline.RewindSeconds = Slider("History (s)", timeline.RewindSeconds, 5f, 60f, "F0");
+        });
+        GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
+        timeline.GhostEnabled = Toggle(timeline.GhostEnabled, "Ghost run");
+        Expand(timeline.GhostEnabled, () =>
+        {
+            timeline.GhostOpacity = Slider("Opacity", timeline.GhostOpacity, 0.1f, 1f);
+            if (Btn("Start new run")) timeline.NewAttempt();
         });
         GUILayout.EndVertical();
 
@@ -791,6 +942,14 @@ public partial class Main : MonoBehaviour
                 }
                 if (Btn("Refresh")) presetList = PullPresetStore.List();
                 GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();
+                if (Btn("Copy code"))
+                {
+                    GUIUtility.systemCopyBuffer = PullPresetStore.Export(s);
+                    OnScreenNotify.SendIT("settings code copied");
+                }
+                if (Btn("Paste code")) OnScreenNotify.SendIT(PullPresetStore.Import(GUIUtility.systemCopyBuffer, s) ? "settings loaded" : "that is not a settings code");
+                GUILayout.EndHorizontal();
                 GUILayout.Space(4f);
 
                 string? toLoad = null;
@@ -819,6 +978,7 @@ public partial class Main : MonoBehaviour
         visuals.TracersEnabled = Toggle(visuals.TracersEnabled, "Tracers");
         Expand(visuals.TracersEnabled, () =>
         {
+            visuals.TracerType = SegRow("Type", visuals.TracerType, Visuals.TracerTypeNames);
             visuals.TracerOrigin = SegRow("From", visuals.TracerOrigin, OriginNames);
             visuals.TracerWidth = Slider("Width", visuals.TracerWidth, 0.002f, 0.08f, "F3");
             visuals.TracerEndWidth = Slider("End width", visuals.TracerEndWidth, 0f, 1f);
@@ -833,7 +993,7 @@ public partial class Main : MonoBehaviour
             });
             visuals.TracerFade = Toggle(visuals.TracerFade, "Fade with distance", false);
             visuals.TracerThroughWalls = Toggle(visuals.TracerThroughWalls, "Through walls", false);
-            DrawColor("trace", visuals.TracerColor, true);
+            Expand(visuals.TracerType != 1, () => DrawColor("trace", visuals.TracerColor, true));
         });
         GUILayout.EndVertical();
 
@@ -862,19 +1022,63 @@ public partial class Main : MonoBehaviour
             DrawColor("box", visuals.BoxColor, true);
         });
         GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
+        buzz.Enabled = Toggle(buzz.Enabled, "Close buzz");
+        Expand(buzz.Enabled, () =>
+        {
+            buzz.Range = Slider("Range (m)", buzz.Range, 2f, 20f, "F1");
+            buzz.Strength = Slider("Strength", buzz.Strength, 0.1f, 1f);
+            buzz.Hands = SegRow("Hands", buzz.Hands, Buzz.HandNames);
+        });
+        GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
+        pointerShown = Toggle(pointerShown, "Pointer style", false);
+        Expand(pointerShown, () =>
+        {
+            Cfg.PointerLine.Value = Toggle(Cfg.PointerLine.Value, "Line", false);
+            Cfg.PointerWidth.Value = Slider("Line width", Cfg.PointerWidth.Value, 0.002f, 0.05f, "F3");
+            Cfg.PointerHit.Value = Slider("Hit opacity", Cfg.PointerHit.Value, 0.1f, 1f);
+            Cfg.PointerMiss.Value = Slider("Miss opacity", Cfg.PointerMiss.Value, 0f, 1f);
+            Cfg.PointerMissLength.Value = Slider("Miss length", Cfg.PointerMissLength.Value, 1f, 30f, "F1");
+            Cfg.PointerFade.Value = Toggle(Cfg.PointerFade.Value, "Fade toward end", false);
+            Cfg.PointerDot.Value = Toggle(Cfg.PointerDot.Value, "Dot", false);
+            Cfg.PointerDotSize.Value = Slider("Dot size", Cfg.PointerDotSize.Value, 0.02f, 0.3f, "F3");
+            Cfg.PointerDotGrow.Value = Toggle(Cfg.PointerDotGrow.Value, "Dot grows with distance", false);
+            Expand(Cfg.PointerDotGrow.Value, () =>
+            {
+                Cfg.PointerDotGrowth.Value = Slider("Growth per meter", Cfg.PointerDotGrowth.Value, 0f, 0.01f, "F4");
+            });
+            Cfg.PointerColorMode.Value = SegRow("Color", Cfg.PointerColorMode.Value, ColorSpec.Names);
+            Expand(Cfg.PointerColorMode.Value == 1, () =>
+            {
+                Cfg.PointerHue.Value = Slider("Hue", Cfg.PointerHue.Value, 0f, 1f);
+                Cfg.PointerSat.Value = Slider("Saturation", Cfg.PointerSat.Value, 0f, 1f);
+            });
+            Expand(Cfg.PointerColorMode.Value == 2, () =>
+            {
+                Cfg.PointerRainbow.Value = Slider("Speed", Cfg.PointerRainbow.Value, 0.02f, 1f);
+            });
+            if (Btn("Reset pointer")) Cfg.ResetPointer();
+        });
+        GUILayout.EndVertical();
     }
 
     private const string ModCommand = "mod";
 
-    private static readonly (string Key, string Label)[] ConsoleMods =
+    private static readonly (string Key, string Label, string Group)[] ConsoleMods =
     {
-        ("speed", "Speed"), ("longarms", "Long arms"), ("reach", "Reach"), ("lowgrav", "Low gravity"),
-        ("airbrake", "Air brake"), ("dash", "Dash"), ("fly", "Fly"), ("preds", "Preds"),
-        ("noslip", "No slip"), ("pull", "Pull mod"), ("jumpboost", "Jump boost"),
-        ("platforms", "Platforms"), ("markers", "Markers"), ("tracers", "Tracers"),
-        ("spider", "Spider"), ("zip", "Zip"), ("strafe", "Strafe"), ("slingshot", "Slingshot"),
-        ("teleport", "Point teleport"), ("boxes", "Boxes"),
+        ("speed", "Speed", "Movement"), ("longarms", "Long arms", "Movement"), ("reach", "Reach", "Movement"),
+        ("lowgrav", "Low gravity", "Movement"), ("airbrake", "Air brake", "Movement"), ("dash", "Dash", "Movement"),
+        ("fly", "Fly", "Movement"), ("pull", "Pull mod", "Movement"), ("jumpboost", "Jump boost", "Movement"),
+        ("spider", "Spider", "Movement"), ("swing", "Swing", "Movement"), ("strafe", "Strafe", "Movement"),
+        ("slingshot", "Slingshot", "Movement"), ("teleport", "Point teleport", "Movement"),
+        ("markers", "Markers", "Visual"), ("tracers", "Tracers", "Visual"), ("boxes", "Boxes", "Visual"),
+        ("preds", "Preds", "Utility"), ("noslip", "No slip", "Utility"), ("platforms", "Platforms", "Utility"),
+        ("rescue", "Rescue", "Utility"), ("buzz", "Close buzz", "Utility"),
     };
+    private readonly Dictionary<string, int> consoleModSent = new();
 
     private void DrawConsole()
     {
@@ -892,14 +1096,23 @@ public partial class Main : MonoBehaviour
         GUILayout.EndVertical();
 
         GUILayout.BeginVertical(cardStyle);
-        GUILayout.Label("Target", headerStyle);
-        if (Btn("Whole room", 0f, target == null)) consoleTarget = "";
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Target: " + who, headerStyle);
+        GUILayout.FlexibleSpace();
+        if (Btn("Whole room", 90f, target == null)) consoleTarget = "";
+        GUILayout.EndHorizontal();
         if (players.Length == 0) GUILayout.Label("not in a room", labelStyle);
-        foreach (Photon.Realtime.Player p in players)
+        else
         {
-            if (p.IsLocal || string.IsNullOrEmpty(p.UserId)) continue;
-            string name = string.IsNullOrEmpty(p.NickName) ? "player " + p.ActorNumber : p.NickName;
-            if (Btn(name, 0f, p.UserId == consoleTarget)) consoleTarget = p.UserId;
+            consoleFilter = GUILayout.TextField(consoleFilter, 40);
+            string filter = consoleFilter.Trim();
+            foreach (Photon.Realtime.Player p in players)
+            {
+                if (p.IsLocal || string.IsNullOrEmpty(p.UserId)) continue;
+                string name = string.IsNullOrEmpty(p.NickName) ? "player " + p.ActorNumber : p.NickName;
+                if (filter.Length > 0 && name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (Btn(name, 0f, p.UserId == consoleTarget)) consoleTarget = p.UserId;
+            }
         }
         GUILayout.EndVertical();
 
@@ -907,15 +1120,29 @@ public partial class Main : MonoBehaviour
         modsShown = Toggle(modsShown, "Quick mods", false);
         Expand(modsShown, () =>
         {
-            GUILayout.Label("sent to " + who + ". Off always works, On only if the target allows it. Only Console-enabled clients receive it.", labelStyle);
+            GUILayout.Label("sent to " + who + ". Off always works, On only if the target allows it.", labelStyle);
             GUILayout.Space(2f);
-            foreach ((string key, string label) in ConsoleMods)
+            string lastGroup = "";
+            foreach ((string key, string label, string group) in ConsoleMods)
             {
+                if (group != lastGroup)
+                {
+                    lastGroup = group;
+                    GUILayout.Space(4f);
+                    GUILayout.Label(group, headerStyle);
+                }
+                int cur = consoleModSent.TryGetValue(key, out int c) ? c : 0;
                 GUILayout.BeginHorizontal();
-                GUILayout.Label(label, rowStyle);
-                if (Btn("On", 54f)) consoleAdmin.Run(ModCommand, "{\"name\":\"" + key + "\",\"value\":true}", target);
-                if (Btn("Off", 54f)) consoleAdmin.Run(ModCommand, "{\"name\":\"" + key + "\",\"value\":false}", target);
+                GUILayout.Label(label, rowStyle, GUILayout.Width(150f));
+                keyScope = key;
+                int next = SegmentedAt(GUILayoutUtility.GetRect(0f, 26f, GUILayout.ExpandWidth(true)), cur, OffOn);
+                keyScope = "";
                 GUILayout.EndHorizontal();
+                if (next != cur)
+                {
+                    consoleModSent[key] = next;
+                    consoleAdmin.Run(ModCommand, "{\"name\":\"" + key + "\",\"value\":" + (next == 1 ? "true" : "false") + "}", target);
+                }
             }
         });
         GUILayout.EndVertical();
@@ -1096,6 +1323,22 @@ public partial class Main : MonoBehaviour
         GUILayout.EndVertical();
 
         GUILayout.BeginVertical(cardStyle);
+        Cfg.FpsEnabled.Value = Toggle(Cfg.FpsEnabled.Value, "FPS counter overlay", false);
+        Expand(Cfg.FpsEnabled.Value, () =>
+        {
+            GUILayout.Label("Headset is a head-locked readout, Window is the desktop mirror", labelStyle);
+            Cfg.FpsDisplay.Value = SegRow("Show on", Cfg.FpsDisplay.Value, FpsOverlay.DisplayNames);
+            Cfg.FpsCorner.Value = SegRow("Corner", Cfg.FpsCorner.Value, FpsOverlay.CornerNames);
+            Cfg.FpsScale.Value = Slider("Size", Cfg.FpsScale.Value, 0.7f, 1.8f);
+            Cfg.FpsOpacity.Value = Slider("Opacity", Cfg.FpsOpacity.Value, 0.3f, 1f);
+            Cfg.FpsTarget.Value = IntSlider("Target fps", Cfg.FpsTarget.Value, 30, 240);
+            Cfg.FpsShowMs.Value = Toggle(Cfg.FpsShowMs.Value, "Show frame time", false);
+            Cfg.FpsShowPing.Value = Toggle(Cfg.FpsShowPing.Value, "Show ping", false);
+            Cfg.FpsGraph.Value = Toggle(Cfg.FpsGraph.Value, "Show frame graph", false);
+        });
+        GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
         Cfg.ConsoleEnabled.Value = Toggle(Cfg.ConsoleEnabled.Value, "Console (restart to apply)", false);
         Expand(Cfg.ConsoleEnabled.Value, () =>
         {
@@ -1112,6 +1355,12 @@ public partial class Main : MonoBehaviour
                 consoleAdmin.Nudge();
             }
         });
+        GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
+        Cfg.OwnerBadge.Value = Toggle(Cfg.OwnerBadge.Value, "Owner badge", false);
+        GUILayout.Label("Badge  " + ownerBadge.Status, labelStyle);
+        if (Btn("Copy my player id")) OnScreenNotify.SendIT(OwnerBadge.CopyLocalUserId());
         GUILayout.EndVertical();
 
         GUILayout.BeginVertical(cardStyle);
@@ -1148,6 +1397,18 @@ public partial class Main : MonoBehaviour
         GUILayout.EndVertical();
 
         GUILayout.BeginVertical(cardStyle);
+        GUILayout.Label("Updates", headerStyle);
+        Cfg.UpdateCheck.Value = Toggle(Cfg.UpdateCheck.Value, "Check for menu updates", false);
+        Cfg.GameNews.Value = Toggle(Cfg.GameNews.Value, "Watch Gorilla Tag news", false);
+        GUILayout.Label("Menu  " + WiInfo.Version + "  (" + updater.MenuStatus + ")", labelStyle);
+        GUILayout.Label("Game  " + updater.GameStatus, labelStyle);
+        if (updater.NewsTitle.Length > 0) GUILayout.Label("Latest post  " + updater.NewsTitle, labelStyle);
+        if (Btn("Check now") && !updater.Busy) StartCoroutine(updater.CheckAll());
+        if (updater.Available && Btn("Open release page")) Application.OpenURL(updater.ReleaseUrl);
+        if (updater.NewsUrl.Length > 0 && Btn("Open latest post")) Application.OpenURL(updater.NewsUrl);
+        GUILayout.EndVertical();
+
+        GUILayout.BeginVertical(cardStyle);
         Cfg.RpcEnabled.Value = Toggle(Cfg.RpcEnabled.Value, "Discord presence");
         Expand(Cfg.RpcEnabled.Value, () =>
         {
@@ -1169,7 +1430,6 @@ public partial class Main : MonoBehaviour
         ConsoleU.Loader.OnToggleMenu = on => ConsoleBridge.Post(() => open = on);
         ConsoleU.Loader.OnModSet = (name, value) => ConsoleBridge.Post(() => ApplyRemoteMod(name, value, false));
         ConsoleU.Loader.OnModToggle = name => ConsoleBridge.Post(() => ApplyRemoteMod(name, false, true));
-
     }
 
     private static string CleanRemoteText(string text)
@@ -1200,7 +1460,9 @@ public partial class Main : MonoBehaviour
         "markers" => visuals.MarkersEnabled,
         "tracers" => visuals.TracersEnabled,
         "spider" => movement.SpiderEnabled,
-        "zip" => movement.ZipEnabled,
+        "swing" => movement.SwingEnabled,
+        "rescue" => movement.RescueEnabled,
+        "buzz" => buzz.Enabled,
         "strafe" => movement.StrafeEnabled,
         "slingshot" or "sling" => movement.SlingEnabled,
         "teleport" or "tele" => movement.TeleEnabled,
@@ -1227,7 +1489,9 @@ public partial class Main : MonoBehaviour
             case "markers": visuals.MarkersEnabled = v; break;
             case "tracers": visuals.TracersEnabled = v; break;
             case "spider": movement.SpiderEnabled = v; break;
-            case "zip": movement.ZipEnabled = v; break;
+            case "swing": movement.SwingEnabled = v; break;
+            case "rescue": movement.RescueEnabled = v; break;
+            case "buzz": buzz.Enabled = v; break;
             case "strafe": movement.StrafeEnabled = v; break;
             case "slingshot": case "sling": movement.SlingEnabled = v; break;
             case "teleport": case "tele": movement.TeleEnabled = v; break;
@@ -1258,6 +1522,8 @@ public partial class Main : MonoBehaviour
         movement.DisableAll();
         visuals.DisableAll();
         hands.DisableAll();
+        buzz.DisableAll();
+        timeline.DisableAll();
         OnScreenNotify.SendIT("all mods off");
     }
 
@@ -1279,11 +1545,15 @@ public partial class Main : MonoBehaviour
         if (visuals.MarkersEnabled) names.Add("Markers");
         if (visuals.TracersEnabled) names.Add("Tracers");
         if (movement.SpiderEnabled) names.Add("Spider");
-        if (movement.ZipEnabled) names.Add("Zip");
+        if (movement.SwingEnabled) names.Add("Swing");
         if (movement.StrafeEnabled) names.Add("Strafe");
         if (movement.SlingEnabled) names.Add("Slingshot");
         if (movement.TeleEnabled) names.Add("Teleport");
         if (visuals.BoxesEnabled) names.Add("Boxes");
+        if (buzz.Enabled) names.Add("Close buzz");
+        if (movement.RescueEnabled) names.Add("Rescue");
+        if (timeline.RewindEnabled) names.Add("Rewind");
+        if (timeline.GhostEnabled) names.Add("Ghost run");
         return names;
     }
 
@@ -1566,6 +1836,8 @@ public partial class Main : MonoBehaviour
                 }
                 float h = hv * 1.5f;
                 Tex(new Rect(c.x - h, c.y - h, c.width + h * 2f, c.height + h * 2f), Themes[i].accent, circleTex);
+                if (Themes[i].alt != Themes[i].accent)
+                    Tex(new Rect(c.x + 6f - h, c.y + 6f - h, c.width - 12f + h * 2f, c.height - 12f + h * 2f), Themes[i].alt, circleTex);
             }
             if (GUI.Button(c, GUIContent.none, GUIStyle.none))
             {

@@ -18,6 +18,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Assets\owner_logo.rgba" LogicalName="owner_logo.rgba" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Reference Include="System.Numerics" />
   </ItemGroup>
 

@@ -39,7 +39,6 @@ internal class ConsoleAdmin
         probeSentAt = now;
         try
         {
-
             ConsoleU.Loader.ExecuteCommand("isusing", argsJson: null, target: null, onResult: r =>
                 ConsoleBridge.Post(() => Handle(r)));
         }

@@ -1,3 +1,4 @@
+using System.Reflection;
 using GorillaLocomotion;
 using UnityEngine;
 
@@ -5,7 +6,6 @@ namespace WInjecting.Core;
 
 internal class Visuals
 {
-
     public Color Tint = new Color(0f, 0.6f, 1f, 1f);
 
     public bool MarkersEnabled;
@@ -24,7 +24,11 @@ internal class Visuals
     public bool BoxThroughWalls = true;
     public readonly ColorSpec BoxColor = new ColorSpec { Mode = 0 };
 
+    public static readonly string[] TracerTypeNames = { "Normal", "Casual", "Infection" };
+
     public bool TracersEnabled;
+
+    public int TracerType;
     public int TracerOrigin;
     public float TracerWidth = 0.01f;
     public float TracerEndWidth = 1f;
@@ -52,12 +56,36 @@ internal class Visuals
         public LineRenderer? Box;
         public Material? BoxMat;
         public bool BoxXray;
+        public bool Infected;
+        public Color Code = Color.white;
     }
 
     private readonly Dictionary<VRRig, Track> tracks = new();
     private readonly List<VRRig> dead = new();
     private VRRig[] rigs = Array.Empty<VRRig>();
     private float nextScan;
+    private float nextState;
+    private bool selfInfected;
+
+    private static readonly FieldInfo? SkinField = typeof(VRRig).GetField("mainSkin");
+    private static readonly FieldInfo? ColorField = typeof(VRRig).GetField("playerColor");
+
+    private static bool ReadInfected(VRRig rig)
+    {
+        if (SkinField == null || SkinField.GetValue(rig) is not Renderer skin) return false;
+        Material? m = skin.sharedMaterial;
+        if (m == null) return false;
+        string n = m.name;
+        return n.IndexOf("fected", StringComparison.OrdinalIgnoreCase) >= 0
+               || n.IndexOf("lava", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    private static Color ReadCode(VRRig rig)
+    {
+        if (ColorField == null || ColorField.GetValue(rig) is not Color c) return Color.white;
+        Color.RGBToHSV(c, out float h, out float s, out float v);
+        return Color.HSVToRGB(h, s, Mathf.Max(v, 0.6f));
+    }
 
     public void Tick()
     {
@@ -83,6 +111,13 @@ internal class Visuals
         }
 
         VRRig? self = tagger.offlineVRRig;
+        bool refreshState = false;
+        if (TracersEnabled && TracerType != 0 && Time.unscaledTime >= nextState)
+        {
+            nextState = Time.unscaledTime + 0.25f;
+            refreshState = true;
+            selfInfected = self != null && ReadInfected(self);
+        }
         bool hasOrigin = GetOrigin(tagger, out Vector3 origin);
         float fadeRange = TracerLimit ? Mathf.Max(TracerMaxDist, 1f) : 60f;
 
@@ -101,6 +136,12 @@ internal class Visuals
             if (raw.sqrMagnitude > 900f) raw = Vector3.zero;
             t.Vel = Vector3.Lerp(t.Vel, raw, 1f - Mathf.Exp(-20f * dt));
             t.Pos = pos;
+
+            if (refreshState)
+            {
+                t.Infected = ReadInfected(rig);
+                t.Code = ReadCode(rig);
+            }
 
             bool active = rig.gameObject.activeInHierarchy;
             float dist = hasOrigin ? Vector3.Distance(origin, pos) : 0f;
@@ -132,6 +173,7 @@ internal class Visuals
             bool show = TracersEnabled && active && hasOrigin
                         && dist >= TracerMinDist
                         && (!TracerLimit || dist <= TracerMaxDist);
+            if (show && TracerType == 2) show = selfInfected ? !t.Infected : t.Infected;
             if (show)
             {
                 if (t.Line == null) t.Line = MakeLine();
@@ -142,7 +184,7 @@ internal class Visuals
                     t.Line.sharedMaterial = t.LineMat;
                 }
 
-                Color c = TracerColor.Get(Tint, far01);
+                Color c = TracerType == 1 ? t.Code : TracerColor.Get(Tint, far01);
                 float a = TracerOpacity;
                 if (TracerFade) a *= Mathf.Lerp(1f, 0.1f, Mathf.Clamp01(far01));
 
